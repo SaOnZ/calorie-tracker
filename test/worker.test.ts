@@ -53,6 +53,26 @@ describe("auth", () => {
     expect((await login("secret", "7.7.7.7")).status).toBe(200);
     expect((await call("/api/meals")).status).toBe(200);
   });
+  it("treats one IPv6 /64 as one address", async () => {
+    for (let i = 0; i < 5; i++) await login("bad", `2001:db8:1:2::${i + 1}`);
+    expect((await login("secret", "2001:db8:1:2:aaaa:bbbb:cccc:dddd")).status).toBe(429);
+    expect((await login("secret", "2001:db8:1:3::1")).status).toBe(200);
+  });
+  it("writes nothing for a refused attempt", async () => {
+    for (let i = 0; i < 5; i++) await login("bad", "6.6.6.6");
+    const writes: string[] = [];
+    const prepare = env.DB.prepare;
+    env.DB.prepare = (sql: string) => { if (/^(INSERT|DELETE)/.test(sql) && !sql.includes("at < ?")) writes.push(sql); return prepare(sql); };
+    expect((await login("bad", "6.6.6.6")).status).toBe(429);
+    expect(writes).toEqual([]);
+  });
+  it("stops reading an oversized login without a length header", async () => {
+    let sent = 0;
+    const body = new ReadableStream({ pull(c) { if (sent++ > 100) return c.close(); c.enqueue(new Uint8Array(1000)); } });
+    const res = await worker.fetch(new Request("https://x.dev/api/login", { method: "POST", body, duplex: "half" } as RequestInit), env);
+    expect(res.status).toBe(413);
+    expect(sent).toBeLessThan(10);
+  });
   it("caps wrong tokens across all addresses", async () => {
     for (let i = 0; i < 50; i++) await login("bad", `10.0.0.${i}`);
     expect((await login("bad", "10.0.1.1")).status).toBe(429);
@@ -100,6 +120,9 @@ describe("data", () => {
   it("clears the goal weight", async () => {
     await call("/api/settings", "PUT", { goal_kg: 72 });
     expect(await (await call("/api/settings", "PUT", { goal_kg: null })).json()).toMatchObject({ goal_kg: null });
+  });
+  it.each([{ local_date: "2026-99-99" }, { eaten_at: "99:99" }, { eaten_at: ["19:30"] }, { local_date: "2026-02-30" }])("rejects %o", async (patch) => {
+    expect((await call("/api/meals", "POST", { ...meal, ...patch })).status).toBe(400);
   });
   it("keeps foods, weights, settings and exports them", async () => {
     await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal_100g: 284, protein_100g: 8, carbs_100g: 50, fat_100g: 4, default_grams: 60 });

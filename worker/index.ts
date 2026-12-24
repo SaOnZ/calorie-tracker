@@ -16,10 +16,29 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
 const bad = (error = "Invalid request") => json({ error }, 400);
 
-const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// Round-tripping rejects days that do not exist, such as 30 February.
+const isDate = (v: unknown) => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+};
+const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+// Stops as soon as the limit is passed, whatever the headers claim.
+async function readText(request: Request, limit: number) {
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  if (!request.body) return "";
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for await (const chunk of request.body as unknown as AsyncIterable<Uint8Array>) {
+    if ((size += chunk.length) > limit) return null;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
 const SOURCES = ["photo", "text", "barcode", "saved", "manual"];
 const isMeal = (m: any) =>
-  typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && /^\d{2}:\d{2}$/.test(m.eaten_at) &&
+  typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && isTime(m.eaten_at) &&
   ["Breakfast", "Lunch", "Dinner", "Snack"].includes(m.type) && Array.isArray(m.items) && m.items.length > 0 && m.items.length <= 100 &&
   m.items.every((i: any) => isAmount(i) && SOURCES.includes((i as any).source));
 
@@ -59,10 +78,8 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   let body: any = {};
   if (method === "POST" || method === "PUT") {
-    const limit = isLogin ? 1_000 : 3_000_000;
-    if (Number(request.headers.get("content-length")) > limit) return json({ error: "Too large" }, 413);
-    const text = await request.text();
-    if (text.length > limit) return json({ error: "Too large" }, 413);
+    const text = await readText(request, isLogin ? 1_000 : 3_000_000);
+    if (text === null) return json({ error: "Too large" }, 413);
     try { body = text ? JSON.parse(text) : {}; } catch { return bad(); }
     if (typeof body !== "object" || body === null) return bad();
   }

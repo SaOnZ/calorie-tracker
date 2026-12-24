@@ -13,17 +13,28 @@ const run = (env: Env, sql: string, ...args: unknown[]) => env.DB.prepare(sql).b
 export const cookie = (value: string, age: number) => `session=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
 const sessionId = (request: Request) => request.headers.get("cookie")?.match(/(?:^|;\s*)session=([0-9a-f]{64})/)?.[1];
 
-export async function login(env: Env, ip: string, token: unknown): Promise<{ status: number; cookie?: string }> {
+// One home connection owns a whole IPv6 /64, so count it as one address.
+function network(ip: string) {
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":");
+}
+
+export async function login(env: Env, address: string, token: unknown): Promise<{ status: number; cookie?: string }> {
+  const ip = network(address);
   const now = Date.now();
   await run(env, "DELETE FROM login_attempts WHERE at < ?", now - WINDOW_ALL);
+  const counts = async () => (await all(env, "SELECT COUNT(*) AS everyone, COALESCE(SUM(ip = ? AND at >= ?), 0) AS here FROM login_attempts", ip, now - WINDOW_IP))[0];
+  // Read first: once locked, hammering must not use up the daily database writes.
+  const before = await counts();
+  if (before.here >= MAX_IP || before.everyone >= MAX_ALL) return { status: 429 };
   // Count before checking the token, so parallel guesses cannot slip past the limit.
   await run(env, "INSERT INTO login_attempts (ip, at) VALUES (?, ?)", ip, now);
-  const [count] = await all(env, "SELECT COUNT(*) AS everyone, COALESCE(SUM(ip = ? AND at >= ?), 0) AS here FROM login_attempts", ip, now - WINDOW_IP);
-  if (count.here > MAX_IP || count.everyone > MAX_ALL) {
-    // Refused attempts are not kept, so hammering cannot extend the lock or fill the table.
-    await run(env, "DELETE FROM login_attempts WHERE id = (SELECT MAX(id) FROM login_attempts WHERE ip = ?)", ip);
-    return { status: 429 };
-  }
+  const count = await counts();
+  if (count.here > MAX_IP || count.everyone > MAX_ALL) return { status: 429 };
   // Comparing digests keeps the time independent of how much of the token matches.
   if (!env.APP_TOKEN || typeof token !== "string" || (await sha256(token)) !== (await sha256(env.APP_TOKEN))) return { status: 401 };
 
