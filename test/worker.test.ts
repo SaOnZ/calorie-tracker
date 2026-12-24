@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index.ts";
@@ -6,7 +6,7 @@ import worker from "../worker/index.ts";
 // Just enough of D1 on top of real SQLite.
 function d1() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  for (const file of readdirSync("migrations").sort()) db.exec(readFileSync(`migrations/${file}`, "utf8"));
   const prepare = (sql: string, args: any[] = []) => ({
     bind: (...a: any[]) => prepare(sql, a),
     run: async () => db.prepare(sql).run(...args),
@@ -20,21 +20,48 @@ const good = JSON.stringify({ items: [{ name: "Rice", grams: 180, kcal_100g: 130
 const meal = { id: "m1", local_date: "2026-12-24", eaten_at: "19:30", type: "Dinner", items: [{ name: "Rice", grams: 180, kcal_100g: 130, protein_100g: 3, carbs_100g: 28, fat_100g: 0, source: "photo" }] };
 
 let env: any;
-beforeEach(() => { env = { APP_TOKEN: "secret", GROQ_API_KEY: "k", GROQ_MODEL: "g", FALLBACK_MODEL: "f", DB: d1(), AI: { run: vi.fn(async () => ({ response: good })) } }; });
+let session: string;
+beforeEach(async () => {
+  env = { APP_TOKEN: "secret", GROQ_API_KEY: "k", GROQ_MODEL: "g", FALLBACK_MODEL: "f", DB: d1(), AI: { run: vi.fn(async () => ({ response: good })) } };
+  session = (await login("secret")).headers.get("set-cookie")!.split(";")[0];
+});
 afterEach(() => vi.unstubAllGlobals());
 
-const call = (path: string, method = "GET", body?: unknown, cookie = "session=secret") =>
-  worker.fetch(new Request("https://x.dev" + path, { method, headers: { cookie }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+const call = (path: string, method = "GET", body?: unknown, cookie = session, headers: Record<string, string> = {}) =>
+  worker.fetch(new Request("https://x.dev" + path, { method, headers: { cookie, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+const login = (token: string, ip = "1.1.1.1") => worker.fetch(new Request("https://x.dev/api/login", { method: "POST", headers: { "cf-connecting-ip": ip }, body: JSON.stringify({ token }) }), env);
 
 describe("auth", () => {
-  it("blocks requests without the right cookie", async () => {
-    expect((await call("/api/meals", "GET", undefined, "")).status).toBe(401);
-    expect((await call("/api/export", "GET", undefined, "session=wrong")).status).toBe(401);
+  it("blocks requests without a real session, including the token used as a cookie", async () => {
+    for (const cookie of ["", "session=wrong", "session=secret", "session=%"]) expect((await call("/api/export", "GET", undefined, cookie)).status).toBe(401);
   });
-  it("logs in with the token only", async () => {
-    expect((await call("/api/login", "POST", { token: "bad" }, "")).status).toBe(401);
-    const ok = await call("/api/login", "POST", { token: "secret" }, "");
-    expect(ok.headers.get("set-cookie")).toMatch(/session=secret; .*HttpOnly.*Secure.*SameSite=Strict/);
+  it("logs in with the token only and sets a random session cookie", async () => {
+    expect((await login("bad")).status).toBe(401);
+    const ok = await login("secret");
+    expect(ok.headers.get("set-cookie")).toMatch(/^session=[0-9a-f]{64}; .*HttpOnly.*Secure.*SameSite=Strict/);
+  });
+  it("ends the session on logout and when the token changes", async () => {
+    await call("/api/logout", "POST");
+    expect((await call("/api/meals")).status).toBe(401);
+    session = (await login("secret")).headers.get("set-cookie")!.split(";")[0];
+    env.APP_TOKEN = "rotated";
+    expect((await call("/api/meals")).status).toBe(401);
+  });
+  it("locks out an address after 5 wrong tokens, but not others", async () => {
+    for (let i = 0; i < 5; i++) expect((await login("bad", "6.6.6.6")).status).toBe(401);
+    expect((await login("secret", "6.6.6.6")).status).toBe(429);
+    expect((await login("secret", "7.7.7.7")).status).toBe(200);
+    expect((await call("/api/meals")).status).toBe(200);
+  });
+  it("caps wrong tokens across all addresses", async () => {
+    for (let i = 0; i < 50; i++) await login("bad", `10.0.0.${i}`);
+    expect((await login("bad", "10.0.1.1")).status).toBe(429);
+  });
+  it("refuses changes from another site", async () => {
+    expect((await call("/api/meals", "POST", meal, session, { origin: "https://evil.example" })).status).toBe(403);
+  });
+  it("does not read the body before checking the session", async () => {
+    expect((await call("/api/meals", "POST", "x".repeat(3_100_000), "")).status).toBe(401);
   });
 });
 
@@ -49,7 +76,7 @@ describe("analyze", () => {
   });
   it("says why the main AI was skipped", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("model not found", 404)));
-    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ fallback_reason: expect.stringContaining("Groq 404") });
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ fallback_reason: "Error: Groq 404" });
   });
   it("returns 502 when both fail and 400 for no input", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("", 500)));

@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { isAmount, isFood, isNumber } from "../src/core.ts";
 import { analyze } from "./ai.ts";
+import { loggedIn, login, logout } from "./auth.ts";
 
 export type Env = {
   DB: D1Database;
@@ -12,15 +13,8 @@ export type Env = {
 };
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
 const bad = (error = "Invalid request") => json({ error }, 400);
-const cookie = (value: string, age: number) => ({ "set-cookie": `session=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict` });
-
-// Comparing digests keeps the time independent of how much of the token matches.
-async function same(a: string, b: string) {
-  const [x, y] = await Promise.all([a, b].map(async (s) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))));
-  return x.reduce((diff, byte, i) => diff | (byte ^ y[i]), 0) === 0;
-}
 
 const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const SOURCES = ["photo", "text", "barcode", "saved", "manual"];
@@ -54,25 +48,35 @@ const settings = async (env: Env) => ({
 });
 
 async function route(request: Request, env: Env): Promise<Response> {
-  const [, , resource, id] = new URL(request.url).pathname.split("/");
+  const url = new URL(request.url);
+  const [, , resource, id] = url.pathname.split("/");
   const method = request.method;
-  let body: any;
+  const origin = request.headers.get("origin");
+  if (method !== "GET" && origin && origin !== url.origin) return json({ error: "Forbidden" }, 403);
+
+  const isLogin = resource === "login" && method === "POST";
+  if (!isLogin && !(await loggedIn(env, request))) return json({ error: "Please log in" }, 401);
+
+  let body: any = {};
   if (method === "POST" || method === "PUT") {
+    const limit = isLogin ? 1_000 : 3_000_000;
+    if (Number(request.headers.get("content-length")) > limit) return json({ error: "Too large" }, 413);
     const text = await request.text();
-    if (text.length > 3_000_000) return json({ error: "Too large" }, 413);
+    if (text.length > limit) return json({ error: "Too large" }, 413);
     try { body = text ? JSON.parse(text) : {}; } catch { return bad(); }
+    if (typeof body !== "object" || body === null) return bad();
   }
 
-  if (resource === "login" && method === "POST") {
-    if (!env.APP_TOKEN || typeof body?.token !== "string" || !(await same(body.token, env.APP_TOKEN))) return json({ error: "Wrong token" }, 401);
-    return json({ ok: true }, 200, cookie(encodeURIComponent(env.APP_TOKEN), 31536000));
+  if (isLogin) {
+    const result = await login(env, request.headers.get("cf-connecting-ip") ?? "unknown", body.token);
+    if (result.status === 429) return json({ error: "Too many wrong attempts. Try again later." }, 429);
+    if (!result.cookie) return json({ error: "Wrong token" }, 401);
+    return json({ ok: true }, 200, { "set-cookie": result.cookie });
   }
-  const session = request.headers.get("cookie")?.match(/(?:^|;\s*)session=([^;]*)/)?.[1];
-  if (!env.APP_TOKEN || !session || !(await same(decodeURIComponent(session), env.APP_TOKEN))) return json({ error: "Please log in" }, 401);
 
   switch (`${method} ${resource}${id ? "/:id" : ""}`) {
     case "POST logout":
-      return json({ ok: true }, 200, cookie("", 0));
+      return json({ ok: true }, 200, { "set-cookie": await logout(env, request) });
     case "POST analyze": {
       const image = typeof body.image === "string" && body.image.startsWith("data:image/") ? body.image : undefined;
       const text = typeof body.text === "string" ? body.text.trim().slice(0, 1000) : "";

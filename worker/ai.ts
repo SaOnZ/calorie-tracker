@@ -20,7 +20,10 @@ export async function analyze(env: Env, image: string | undefined, text: string)
       body: JSON.stringify({ ...common, model: env.GROQ_MODEL, reasoning_effort: "none", max_completion_tokens: 1500 }),
       signal: AbortSignal.timeout(25_000),
     });
-    if (!res.ok) throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) {
+      console.error("Groq said:", (await res.text()).slice(0, 300));
+      throw new Error(`Groq ${res.status}`);
+    }
     const data: any = await res.json();
     return { items: parseAiItems(data.choices[0].message.content), provider: "groq" };
   } catch (error) {
