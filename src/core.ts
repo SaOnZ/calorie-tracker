@@ -4,7 +4,7 @@ export type Item = Food & { grams: number; source: Source };
 export type AiItem = Food & { grams: number };
 
 export const total = (items: Item[], key: "kcal" | "protein" | "carbs" | "fat") =>
-  Math.round(items.reduce((sum, i) => sum + (i[`${key}_100g`] * i.grams) / 100, 0));
+  Math.round(items.reduce((sum, i) => sum + ((i[`${key}_100g`] * i.grams) / 100 || 0), 0));
 
 export const isNumber = (v: unknown, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
 
@@ -44,3 +44,12 @@ export function streak(dates: string[], today: string): number {
   for (; logged.has(localDate(day)); day.setDate(day.getDate() - 1)) count++;
   return count;
 }
+
+export type Meal = { id: string; local_date: string; eaten_at: string; type: "Breakfast" | "Lunch" | "Dinner" | "Snack"; items: Item[] };
+export type Target = { from_date: string; kcal: number; protein_g?: number | null; carbs_g?: number | null; fat_g?: number | null };
+
+// The target that applied on a day; days before the first target use the first one.
+export const targetOn = (targets: Target[], date: string): Target | undefined => targets.findLast((t) => t.from_date <= date) ?? targets[0];
+export const targetFor = (targets: Target[], date: string) => targetOn(targets, date)?.kcal ?? 2000;
+
+export const mealType = (hour: number): Meal["type"] => (hour < 11 ? "Breakfast" : hour < 16 ? "Lunch" : hour < 22 ? "Dinner" : "Snack");

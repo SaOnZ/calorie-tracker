@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { isAmount, isFood, isNumber } from "../src/core.ts";
 import { analyze } from "./ai.ts";
+import { loggedIn, login, logout } from "./auth.ts";
 
 export type Env = {
   DB: D1Database;
@@ -12,25 +13,48 @@ export type Env = {
 };
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
 const bad = (error = "Invalid request") => json({ error }, 400);
-const cookie = (value: string, age: number) => ({ "set-cookie": `session=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict` });
 
-// Comparing digests keeps the time independent of how much of the token matches.
-async function same(a: string, b: string) {
-  const [x, y] = await Promise.all([a, b].map(async (s) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))));
-  return x.reduce((diff, byte, i) => diff | (byte ^ y[i]), 0) === 0;
+// Round-tripping rejects days that do not exist, such as 30 February.
+const isDate = (v: unknown) => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+};
+const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+// Stops as soon as the limit is passed, whatever the headers claim.
+async function readText(request: Request, limit: number) {
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  if (!request.body) return "";
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for await (const chunk of request.body as unknown as AsyncIterable<Uint8Array>) {
+    if ((size += chunk.length) > limit) return null;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
 }
-
-const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// Rebuilt field by field so nothing unexpected is stored.
+function readProfile(p: any) {
+  const ok = (p?.sex === "male" || p?.sex === "female") && isNumber(p.age, 120) && p.age >= 1 && isNumber(p.height_cm, 250) && p.height_cm >= 100 &&
+    (p.body_fat === undefined || (isNumber(p.body_fat, 70) && p.body_fat >= 3)) && isNumber(p.activity, 2) && p.activity >= 1.4 &&
+    isNumber(p.deficit, 750) && isNumber(p.protein_per_kg, 2) && p.protein_per_kg >= 1.2 &&
+    ["pregnant", "eating_disorder", "medical", "doctor_ok"].every((k) => typeof p[k] === "boolean");
+  if (!ok) return null;
+  const { sex, age, height_cm, body_fat, activity, deficit, protein_per_kg, pregnant, eating_disorder, medical, doctor_ok } = p;
+  return { sex, age, height_cm, body_fat, activity, deficit, protein_per_kg, pregnant, eating_disorder, medical, doctor_ok };
+}
 const SOURCES = ["photo", "text", "barcode", "saved", "manual"];
 const isMeal = (m: any) =>
-  typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && /^\d{2}:\d{2}$/.test(m.eaten_at) &&
+  typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && isTime(m.eaten_at) &&
   ["Breakfast", "Lunch", "Dinner", "Snack"].includes(m.type) && Array.isArray(m.items) && m.items.length > 0 && m.items.length <= 100 &&
   m.items.every((i: any) => isAmount(i) && SOURCES.includes((i as any).source));
 
 const rows = async (env: Env, sql: string) => (await env.DB.prepare(sql).all<any>()).results;
 
+// shortcut: returns all history, load recent days only once there are about a thousand meals (Workers free allows 10 ms CPU).
 async function meals(env: Env) {
   const [list, items] = await Promise.all([rows(env, "SELECT * FROM meals ORDER BY local_date DESC, eaten_at"), rows(env, "SELECT * FROM items ORDER BY id")]);
   const byMeal = Map.groupBy(items, (i: any) => i.meal_id);
@@ -48,30 +72,39 @@ async function saveMeal(env: Env, m: any) {
 }
 
 const settings = async (env: Env) => ({
+  profile: JSON.parse((await rows(env, "SELECT json FROM profile WHERE id = 1"))[0]?.json ?? "null"),
   goal_kg: (await rows(env, "SELECT value FROM settings WHERE key = 'goal_kg'"))[0]?.value ?? null,
-  targets: await rows(env, "SELECT from_date, kcal FROM targets ORDER BY from_date"),
+  targets: await rows(env, "SELECT from_date, kcal, protein_g, carbs_g, fat_g FROM targets ORDER BY from_date"),
 });
 
 async function route(request: Request, env: Env): Promise<Response> {
-  const [, , resource, id] = new URL(request.url).pathname.split("/");
+  const url = new URL(request.url);
+  const [, , resource, id] = url.pathname.split("/");
   const method = request.method;
-  let body: any;
+  const origin = request.headers.get("origin");
+  if (method !== "GET" && origin && origin !== url.origin) return json({ error: "Forbidden" }, 403);
+
+  const isLogin = resource === "login" && method === "POST";
+  if (!isLogin && !(await loggedIn(env, request))) return json({ error: "Please log in" }, 401);
+
+  let body: any = {};
   if (method === "POST" || method === "PUT") {
-    const text = await request.text();
-    if (text.length > 3_000_000) return json({ error: "Too large" }, 413);
+    const text = await readText(request, isLogin ? 1_000 : 3_000_000);
+    if (text === null) return json({ error: "Too large" }, 413);
     try { body = text ? JSON.parse(text) : {}; } catch { return bad(); }
+    if (typeof body !== "object" || body === null) return bad();
   }
 
-  if (resource === "login" && method === "POST") {
-    if (!env.APP_TOKEN || typeof body?.token !== "string" || !(await same(body.token, env.APP_TOKEN))) return json({ error: "Wrong token" }, 401);
-    return json({ ok: true }, 200, cookie(encodeURIComponent(env.APP_TOKEN), 31536000));
+  if (isLogin) {
+    const result = await login(env, request.headers.get("cf-connecting-ip") ?? "unknown", body.token);
+    if (result.status === 429) return json({ error: "Too many wrong attempts. Try again later." }, 429);
+    if (!result.cookie) return json({ error: "Wrong token" }, 401);
+    return json({ ok: true }, 200, { "set-cookie": result.cookie });
   }
-  const session = request.headers.get("cookie")?.match(/(?:^|;\s*)session=([^;]*)/)?.[1];
-  if (!env.APP_TOKEN || !session || !(await same(decodeURIComponent(session), env.APP_TOKEN))) return json({ error: "Please log in" }, 401);
 
   switch (`${method} ${resource}${id ? "/:id" : ""}`) {
     case "POST logout":
-      return json({ ok: true }, 200, cookie("", 0));
+      return json({ ok: true }, 200, { "set-cookie": await logout(env, request) });
     case "POST analyze": {
       const image = typeof body.image === "string" && body.image.startsWith("data:image/") ? body.image : undefined;
       const text = typeof body.text === "string" ? body.text.trim().slice(0, 1000) : "";
@@ -117,11 +150,17 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json({ ok: true });
     case "GET settings":
       return json(await settings(env));
-    case "PUT settings":
+    case "PUT settings": {
+      const profile = body.profile === undefined ? undefined : readProfile(body.profile);
+      if (profile === null) return bad("Check the calculator values");
+      if (profile) await env.DB.prepare("INSERT OR REPLACE INTO profile (id, json) VALUES (1, ?)").bind(JSON.stringify(profile)).run();
+      if (body.goal_kg === null) await env.DB.prepare("DELETE FROM settings WHERE key = 'goal_kg'").run();
       if (isNumber(body.goal_kg, 400)) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('goal_kg', ?)").bind(body.goal_kg).run();
       if (isNumber(body.target_kcal, 10000) && body.target_kcal > 0 && isDate(body.from_date))
-        await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal) VALUES (?, ?)").bind(body.from_date, Math.round(body.target_kcal)).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal, protein_g, carbs_g, fat_g) VALUES (?, ?, ?, ?, ?)")
+          .bind(body.from_date, Math.round(body.target_kcal), ...[body.protein_g, body.carbs_g, body.fat_g].map((g) => (isNumber(g, 2000) ? Math.round(g) : null))).run();
       return json(await settings(env));
+    }
     case "GET export":
       return json({
         meals: await meals(env),

@@ -12,6 +12,7 @@ export async function analyze(env: Env, image: string | undefined, text: string)
   const messages = [{ role: "system", content: PROMPT }, { role: "user", content }];
   const common = { messages, response_format: { type: "json_object" } };
 
+  let reason: string;
   try {
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
@@ -19,13 +20,17 @@ export async function analyze(env: Env, image: string | undefined, text: string)
       body: JSON.stringify({ ...common, model: env.GROQ_MODEL, reasoning_effort: "none", max_completion_tokens: 1500 }),
       signal: AbortSignal.timeout(25_000),
     });
-    if (!res.ok) throw new Error(`Groq ${res.status}`);
+    if (!res.ok) {
+      console.error("Groq said:", (await res.text()).slice(0, 300));
+      throw new Error(`Groq ${res.status}`);
+    }
     const data: any = await res.json();
     return { items: parseAiItems(data.choices[0].message.content), provider: "groq" };
   } catch (error) {
-    console.error("Primary AI failed:", String(error));
+    reason = String(error);
+    console.error("Primary AI failed:", reason);
   }
   const out: any = await env.AI.run(env.FALLBACK_MODEL, { ...common, max_tokens: 1500, chat_template_kwargs: { enable_thinking: false } });
   const raw = out?.choices?.[0]?.message?.content ?? out?.response;
-  return { items: parseAiItems(typeof raw === "string" ? raw : JSON.stringify(raw)), provider: "workers-ai" };
+  return { items: parseAiItems(typeof raw === "string" ? raw : JSON.stringify(raw)), provider: "workers-ai", fallback_reason: reason };
 }

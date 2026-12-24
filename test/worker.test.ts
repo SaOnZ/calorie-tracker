@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index.ts";
@@ -6,7 +6,7 @@ import worker from "../worker/index.ts";
 // Just enough of D1 on top of real SQLite.
 function d1() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  for (const file of readdirSync("migrations").sort()) db.exec(readFileSync(`migrations/${file}`, "utf8"));
   const prepare = (sql: string, args: any[] = []) => ({
     bind: (...a: any[]) => prepare(sql, a),
     run: async () => db.prepare(sql).run(...args),
@@ -20,21 +20,68 @@ const good = JSON.stringify({ items: [{ name: "Rice", grams: 180, kcal_100g: 130
 const meal = { id: "m1", local_date: "2026-12-24", eaten_at: "19:30", type: "Dinner", items: [{ name: "Rice", grams: 180, kcal_100g: 130, protein_100g: 3, carbs_100g: 28, fat_100g: 0, source: "photo" }] };
 
 let env: any;
-beforeEach(() => { env = { APP_TOKEN: "secret", GROQ_API_KEY: "k", GROQ_MODEL: "g", FALLBACK_MODEL: "f", DB: d1(), AI: { run: vi.fn(async () => ({ response: good })) } }; });
+let session: string;
+beforeEach(async () => {
+  env = { APP_TOKEN: "secret", GROQ_API_KEY: "k", GROQ_MODEL: "g", FALLBACK_MODEL: "f", DB: d1(), AI: { run: vi.fn(async () => ({ response: good })) } };
+  session = (await login("secret")).headers.get("set-cookie")!.split(";")[0];
+});
 afterEach(() => vi.unstubAllGlobals());
 
-const call = (path: string, method = "GET", body?: unknown, cookie = "session=secret") =>
-  worker.fetch(new Request("https://x.dev" + path, { method, headers: { cookie }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+const call = (path: string, method = "GET", body?: unknown, cookie = session, headers: Record<string, string> = {}) =>
+  worker.fetch(new Request("https://x.dev" + path, { method, headers: { cookie, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+const login = (token: string, ip = "1.1.1.1") => worker.fetch(new Request("https://x.dev/api/login", { method: "POST", headers: { "cf-connecting-ip": ip }, body: JSON.stringify({ token }) }), env);
 
 describe("auth", () => {
-  it("blocks requests without the right cookie", async () => {
-    expect((await call("/api/meals", "GET", undefined, "")).status).toBe(401);
-    expect((await call("/api/export", "GET", undefined, "session=wrong")).status).toBe(401);
+  it("blocks requests without a real session, including the token used as a cookie", async () => {
+    for (const cookie of ["", "session=wrong", "session=secret", "session=%"]) expect((await call("/api/export", "GET", undefined, cookie)).status).toBe(401);
   });
-  it("logs in with the token only", async () => {
-    expect((await call("/api/login", "POST", { token: "bad" }, "")).status).toBe(401);
-    const ok = await call("/api/login", "POST", { token: "secret" }, "");
-    expect(ok.headers.get("set-cookie")).toMatch(/session=secret; .*HttpOnly.*Secure.*SameSite=Strict/);
+  it("logs in with the token only and sets a random session cookie", async () => {
+    expect((await login("bad")).status).toBe(401);
+    const ok = await login("secret");
+    expect(ok.headers.get("set-cookie")).toMatch(/^session=[0-9a-f]{64}; .*HttpOnly.*Secure.*SameSite=Strict/);
+  });
+  it("ends the session on logout and when the token changes", async () => {
+    await call("/api/logout", "POST");
+    expect((await call("/api/meals")).status).toBe(401);
+    session = (await login("secret")).headers.get("set-cookie")!.split(";")[0];
+    env.APP_TOKEN = "rotated";
+    expect((await call("/api/meals")).status).toBe(401);
+  });
+  it("locks out an address after 5 wrong tokens, but not others", async () => {
+    for (let i = 0; i < 5; i++) expect((await login("bad", "6.6.6.6")).status).toBe(401);
+    expect((await login("secret", "6.6.6.6")).status).toBe(429);
+    expect((await login("secret", "7.7.7.7")).status).toBe(200);
+    expect((await call("/api/meals")).status).toBe(200);
+  });
+  it("treats one IPv6 /64 as one address", async () => {
+    for (let i = 0; i < 5; i++) await login("bad", `2001:db8:1:2::${i + 1}`);
+    expect((await login("secret", "2001:db8:1:2:aaaa:bbbb:cccc:dddd")).status).toBe(429);
+    expect((await login("secret", "2001:db8:1:3::1")).status).toBe(200);
+  });
+  it("writes nothing for a refused attempt", async () => {
+    for (let i = 0; i < 5; i++) await login("bad", "6.6.6.6");
+    const writes: string[] = [];
+    const prepare = env.DB.prepare;
+    env.DB.prepare = (sql: string) => { if (/^(INSERT|DELETE)/.test(sql) && !sql.includes("at < ?")) writes.push(sql); return prepare(sql); };
+    expect((await login("bad", "6.6.6.6")).status).toBe(429);
+    expect(writes).toEqual([]);
+  });
+  it("stops reading an oversized login without a length header", async () => {
+    let sent = 0;
+    const body = new ReadableStream({ pull(c) { if (sent++ > 100) return c.close(); c.enqueue(new Uint8Array(1000)); } });
+    const res = await worker.fetch(new Request("https://x.dev/api/login", { method: "POST", body, duplex: "half" } as RequestInit), env);
+    expect(res.status).toBe(413);
+    expect(sent).toBeLessThan(10);
+  });
+  it("caps wrong tokens across all addresses", async () => {
+    for (let i = 0; i < 50; i++) await login("bad", `10.0.0.${i}`);
+    expect((await login("bad", "10.0.1.1")).status).toBe(429);
+  });
+  it("refuses changes from another site", async () => {
+    expect((await call("/api/meals", "POST", meal, session, { origin: "https://evil.example" })).status).toBe(403);
+  });
+  it("does not read the body before checking the session", async () => {
+    expect((await call("/api/meals", "POST", "x".repeat(3_100_000), "")).status).toBe(401);
   });
 });
 
@@ -46,6 +93,10 @@ describe("analyze", () => {
   it.each([reply("", 429), reply("not json")])("falls back when Groq fails", async (res) => {
     vi.stubGlobal("fetch", vi.fn(async () => res));
     expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "workers-ai" });
+  });
+  it("says why the main AI was skipped", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply("model not found", 404)));
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ fallback_reason: "Error: Groq 404" });
   });
   it("returns 502 when both fail and 400 for no input", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("", 500)));
@@ -66,6 +117,20 @@ describe("data", () => {
     expect(await (await call("/api/meals")).json()).toEqual([]);
   });
   it("rejects an invalid item", async () => expect((await call("/api/meals", "POST", { ...meal, items: [{ ...meal.items[0], grams: -5 }] })).status).toBe(400));
+  it("stores macro targets and the calculator profile, and rejects bad ones", async () => {
+    const profile = { sex: "male", age: 30, height_cm: 170, activity: 1.4, deficit: 500, protein_per_kg: 1.6, pregnant: false, eating_disorder: false, medical: false, doctor_ok: false };
+    const out: any = await (await call("/api/settings", "PUT", { profile, target_kcal: 1905, protein_g: 116, carbs_g: 241, fat_g: 53, from_date: "2026-12-24" })).json();
+    expect(out.profile).toEqual(profile);
+    expect(out.targets[0]).toEqual({ from_date: "2026-12-24", kcal: 1905, protein_g: 116, carbs_g: 241, fat_g: 53 });
+    expect((await call("/api/settings", "PUT", { profile: { ...profile, age: "x" } })).status).toBe(400);
+  });
+  it("clears the goal weight", async () => {
+    await call("/api/settings", "PUT", { goal_kg: 72 });
+    expect(await (await call("/api/settings", "PUT", { goal_kg: null })).json()).toMatchObject({ goal_kg: null });
+  });
+  it.each([{ local_date: "2026-99-99" }, { eaten_at: "99:99" }, { eaten_at: ["19:30"] }, { local_date: "2026-02-30" }])("rejects %o", async (patch) => {
+    expect((await call("/api/meals", "POST", { ...meal, ...patch })).status).toBe(400);
+  });
   it("keeps foods, weights, settings and exports them", async () => {
     await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal_100g: 284, protein_100g: 8, carbs_100g: 50, fat_100g: 4, default_grams: 60 });
     await call("/api/weights", "POST", { local_date: "2026-12-24", kg: 78.2 });
@@ -73,6 +138,6 @@ describe("data", () => {
     const out: any = await (await call("/api/export")).json();
     expect(out.foods[0].barcode).toBe("123");
     expect(out.weights[0].kg).toBe(78.2);
-    expect(out.settings).toEqual({ goal_kg: 72, targets: [{ from_date: "2026-12-24", kcal: 2000 }] });
+    expect(out.settings).toEqual({ goal_kg: 72, profile: null, targets: [{ from_date: "2026-12-24", kcal: 2000, protein_g: null, carbs_g: null, fat_g: null }] });
   });
 });

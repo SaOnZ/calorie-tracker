@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm test && npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.4",
