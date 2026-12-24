@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api.ts";
 import { localDate, mealType, type Food, type Item, type Meal, type Target } from "./core.ts";
+import type { Profile } from "./nutrition.ts";
 import { AddFlow } from "./screens/Add.tsx";
 import { Confirm } from "./screens/Confirm.tsx";
 import { History } from "./screens/History.tsx";
@@ -11,7 +12,7 @@ import { Today } from "./screens/Today.tsx";
 
 export type SavedFood = Food & { id: number; barcode: string | null; default_grams: number };
 export type Weight = { local_date: string; kg: number };
-export type Data = { meals: Meal[]; foods: SavedFood[]; weights: Weight[]; goal_kg: number | null; targets: Target[] };
+export type Data = { meals: Meal[]; foods: SavedFood[]; weights: Weight[]; goal_kg: number | null; targets: Target[]; profile: Profile | null };
 export type DraftItem = Item & { key: string; barcode?: string; kept?: boolean };
 export type Draft = Omit<Meal, "items"> & { items: DraftItem[] };
 
@@ -51,7 +52,7 @@ export function App() {
     const request = ++latest.current;
     try {
       const [meals, foods, weights, settings] = await Promise.all([
-        api<Meal[]>("meals"), api<SavedFood[]>("foods"), api<Weight[]>("weights"), api<{ goal_kg: number | null; targets: Target[] }>("settings"),
+        api<Meal[]>("meals"), api<SavedFood[]>("foods"), api<Weight[]>("weights"), api<Pick<Data, "goal_kg" | "targets" | "profile">>("settings"),
       ]);
       if (request !== latest.current) return; // a newer load is on its way
       setData({ meals, foods, weights, ...settings });

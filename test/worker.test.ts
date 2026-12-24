@@ -117,6 +117,13 @@ describe("data", () => {
     expect(await (await call("/api/meals")).json()).toEqual([]);
   });
   it("rejects an invalid item", async () => expect((await call("/api/meals", "POST", { ...meal, items: [{ ...meal.items[0], grams: -5 }] })).status).toBe(400));
+  it("stores macro targets and the calculator profile, and rejects bad ones", async () => {
+    const profile = { sex: "male", age: 30, height_cm: 170, activity: 1.4, deficit: 500, protein_per_kg: 1.6, pregnant: false, eating_disorder: false, medical: false, doctor_ok: false };
+    const out: any = await (await call("/api/settings", "PUT", { profile, target_kcal: 1905, protein_g: 116, carbs_g: 241, fat_g: 53, from_date: "2026-12-24" })).json();
+    expect(out.profile).toEqual(profile);
+    expect(out.targets[0]).toEqual({ from_date: "2026-12-24", kcal: 1905, protein_g: 116, carbs_g: 241, fat_g: 53 });
+    expect((await call("/api/settings", "PUT", { profile: { ...profile, age: "x" } })).status).toBe(400);
+  });
   it("clears the goal weight", async () => {
     await call("/api/settings", "PUT", { goal_kg: 72 });
     expect(await (await call("/api/settings", "PUT", { goal_kg: null })).json()).toMatchObject({ goal_kg: null });
@@ -131,6 +138,6 @@ describe("data", () => {
     const out: any = await (await call("/api/export")).json();
     expect(out.foods[0].barcode).toBe("123");
     expect(out.weights[0].kg).toBe(78.2);
-    expect(out.settings).toEqual({ goal_kg: 72, targets: [{ from_date: "2026-12-24", kcal: 2000 }] });
+    expect(out.settings).toEqual({ goal_kg: 72, profile: null, targets: [{ from_date: "2026-12-24", kcal: 2000, protein_g: null, carbs_g: null, fat_g: null }] });
   });
 });

@@ -36,6 +36,16 @@ async function readText(request: Request, limit: number) {
   }
   return text + decoder.decode();
 }
+// Rebuilt field by field so nothing unexpected is stored.
+function readProfile(p: any) {
+  const ok = (p?.sex === "male" || p?.sex === "female") && isNumber(p.age, 120) && p.age >= 1 && isNumber(p.height_cm, 250) && p.height_cm >= 100 &&
+    (p.body_fat === undefined || (isNumber(p.body_fat, 70) && p.body_fat >= 3)) && isNumber(p.activity, 2) && p.activity >= 1.4 &&
+    isNumber(p.deficit, 750) && isNumber(p.protein_per_kg, 2) && p.protein_per_kg >= 1.2 &&
+    ["pregnant", "eating_disorder", "medical", "doctor_ok"].every((k) => typeof p[k] === "boolean");
+  if (!ok) return null;
+  const { sex, age, height_cm, body_fat, activity, deficit, protein_per_kg, pregnant, eating_disorder, medical, doctor_ok } = p;
+  return { sex, age, height_cm, body_fat, activity, deficit, protein_per_kg, pregnant, eating_disorder, medical, doctor_ok };
+}
 const SOURCES = ["photo", "text", "barcode", "saved", "manual"];
 const isMeal = (m: any) =>
   typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && isTime(m.eaten_at) &&
@@ -62,8 +72,9 @@ async function saveMeal(env: Env, m: any) {
 }
 
 const settings = async (env: Env) => ({
+  profile: JSON.parse((await rows(env, "SELECT json FROM profile WHERE id = 1"))[0]?.json ?? "null"),
   goal_kg: (await rows(env, "SELECT value FROM settings WHERE key = 'goal_kg'"))[0]?.value ?? null,
-  targets: await rows(env, "SELECT from_date, kcal FROM targets ORDER BY from_date"),
+  targets: await rows(env, "SELECT from_date, kcal, protein_g, carbs_g, fat_g FROM targets ORDER BY from_date"),
 });
 
 async function route(request: Request, env: Env): Promise<Response> {
@@ -139,12 +150,17 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json({ ok: true });
     case "GET settings":
       return json(await settings(env));
-    case "PUT settings":
+    case "PUT settings": {
+      const profile = body.profile === undefined ? undefined : readProfile(body.profile);
+      if (profile === null) return bad("Check the calculator values");
+      if (profile) await env.DB.prepare("INSERT OR REPLACE INTO profile (id, json) VALUES (1, ?)").bind(JSON.stringify(profile)).run();
       if (body.goal_kg === null) await env.DB.prepare("DELETE FROM settings WHERE key = 'goal_kg'").run();
       if (isNumber(body.goal_kg, 400)) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('goal_kg', ?)").bind(body.goal_kg).run();
       if (isNumber(body.target_kcal, 10000) && body.target_kcal > 0 && isDate(body.from_date))
-        await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal) VALUES (?, ?)").bind(body.from_date, Math.round(body.target_kcal)).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal, protein_g, carbs_g, fat_g) VALUES (?, ?, ?, ?, ?)")
+          .bind(body.from_date, Math.round(body.target_kcal), ...[body.protein_g, body.carbs_g, body.fat_g].map((g) => (isNumber(g, 2000) ? Math.round(g) : null))).run();
       return json(await settings(env));
+    }
     case "GET export":
       return json({
         meals: await meals(env),

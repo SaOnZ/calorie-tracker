@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Data, SavedFood } from "../app.tsx";
 import { api } from "../api.ts";
-import { localDate, targetFor } from "../core.ts";
+import { localDate } from "../core.ts";
+import { Targets } from "./Targets.tsx";
 
 export function Settings({ data, reload, onLogout }: { data: Data; reload: () => Promise<void>; onLogout: () => void }) {
   const [message, setMessage] = useState("");
@@ -29,15 +30,7 @@ export function Settings({ data, reload, onLogout }: { data: Data; reload: () =>
 
   return <>
     <h1>Settings</h1>
-    <form className="card" onSubmit={(e) => {
-      e.preventDefault();
-      const form = new FormData(e.currentTarget);
-      void run(() => api("settings", "PUT", { target_kcal: Number(form.get("target")), from_date: localDate(new Date()), goal_kg: form.get("goal") ? Number(form.get("goal")) : null }), "Saved");
-    }}>
-      <label>Daily target (kcal)<input name="target" type="number" inputMode="numeric" min="1" max="10000" required defaultValue={targetFor(data.targets, localDate(new Date()))} /></label>
-      <label>Goal weight (kg)<input name="goal" type="number" inputMode="decimal" step="0.1" min="20" max="400" defaultValue={data.goal_kg ?? ""} /></label>
-      <button className="btn">Save</button>
-    </form>
+    <Targets data={data} run={run} />
     {message && <p role="status" className="mute">{message}</p>}
     <h2>Saved foods</h2>
     {!data.foods.length && <p className="mute">None yet.</p>}

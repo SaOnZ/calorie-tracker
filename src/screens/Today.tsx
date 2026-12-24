@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Data } from "../app.tsx";
-import { localDate, streak, targetFor, total, type Meal } from "../core.ts";
+import { localDate, streak, targetFor, targetOn, total, type Meal } from "../core.ts";
 
 const ICONS = { Breakfast: "🌅", Lunch: "☀️", Dinner: "🌙", Snack: "🍪" };
 
@@ -32,7 +32,10 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
         <div><b>{Math.abs(left)}</b>kcal {left < 0 ? "over" : "left"}<small>{eaten} of {target}</small></div>
       </div>
       <p><b>{message}</b></p>
-      <div className="macros">{(["protein", "carbs", "fat"] as const).map((k) => <div key={k}><b>{total(all, k)} g</b>{k}</div>)}</div>
+      <div className="macros">{(["protein", "carbs", "fat"] as const).map((k) => {
+        const goal = targetOn(data.targets, today)?.[`${k}_g`];
+        return <div key={k}><b>{total(all, k)}{goal ? ` / ${goal}` : ""} g</b>{k}{goal ? <span className="bar"><i style={{ width: `${Math.min(100, (total(all, k) / goal) * 100)}%` }} /></span> : null}</div>;
+      })}</div>
     </div>
     <div className="card"><b>This week</b><div className="week">
       {week.map(({ letter, date }) => <div key={date} aria-label={`${date}${logged.has(date) ? ", logged" : ""}`}><i className={logged.has(date) ? "done" : date === today ? "now" : ""}>{logged.has(date) ? "✓" : ""}</i>{letter}</div>)}

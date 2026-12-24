@@ -3,6 +3,7 @@ import { cheer, type Data } from "../app.tsx";
 import { api } from "../api.ts";
 import { CalorieChart, WeightChart } from "../charts.tsx";
 import { localDate, streak, targetFor, total } from "../core.ts";
+import { RealBurn } from "./RealBurn.tsx";
 
 export function Progress({ data, reload }: { data: Data; reload: () => Promise<void> }) {
   const [range, setRange] = useState(7);
@@ -65,6 +66,7 @@ export function Progress({ data, reload }: { data: Data; reload: () => Promise<v
         {bars.map((b) => <tr key={b.date}><td>{b.date}</td><td>{b.kcal} / {b.target} kcal{b.kcal > b.target ? " (over)" : ""}</td></tr>)}
       </tbody></table></details>
     </div>
+    <RealBurn data={data} />
     <h2>Badges</h2>
     <div className="badges">{badges.map(([icon, label, on]) => <div key={label} className={on ? "" : "locked"}><span aria-hidden="true">{icon}</span>{label}{on ? "" : " 🔒"}</div>)}</div>
   </>;
