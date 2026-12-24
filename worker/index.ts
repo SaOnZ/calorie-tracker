@@ -12,8 +12,9 @@ export type Env = {
   FALLBACK_MODEL: string;
 };
 
-const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
+const send = (body: string, status = 200, headers: Record<string, string> = {}) =>
+  new Response(body, { status, headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
+const json = (data: unknown, status = 200, headers: Record<string, string> = {}) => send(JSON.stringify(data), status, headers);
 const bad = (error = "Invalid request") => json({ error }, 400);
 
 // Round-tripping rejects days that do not exist, such as 30 February.
@@ -54,12 +55,12 @@ const isMeal = (m: any) =>
 
 const rows = async (env: Env, sql: string) => (await env.DB.prepare(sql).all<any>()).results;
 
-// shortcut: returns all history, load recent days only once there are about a thousand meals (Workers free allows 10 ms CPU).
-async function meals(env: Env) {
-  const [list, items] = await Promise.all([rows(env, "SELECT * FROM meals ORDER BY local_date DESC, eaten_at"), rows(env, "SELECT * FROM items ORDER BY id")]);
-  const byMeal = Map.groupBy(items, (i: any) => i.meal_id);
-  return list.map((m) => ({ ...m, items: (byMeal.get(m.id) ?? []).map(({ id, meal_id, ...item }: any) => item) }));
-}
+// The database builds each meal as JSON, so the Worker only joins strings (free plan: 10 ms CPU).
+const MEALS = `SELECT json_object('id', m.id, 'local_date', m.local_date, 'eaten_at', m.eaten_at, 'type', m.type, 'items',
+  json((SELECT json_group_array(json_object('name', name, 'grams', grams, 'kcal_100g', kcal_100g, 'protein_100g', protein_100g, 'carbs_100g', carbs_100g, 'fat_100g', fat_100g, 'source', source))
+   FROM (SELECT * FROM items WHERE meal_id = m.id ORDER BY id)))) AS meal
+  FROM meals m ORDER BY m.local_date DESC, m.eaten_at`;
+const meals = async (env: Env) => `[${(await rows(env, MEALS)).map((r) => r.meal).join(",")}]`;
 
 async function saveMeal(env: Env, m: any) {
   await env.DB.batch([
@@ -116,7 +117,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       }
     }
     case "GET meals":
-      return json(await meals(env));
+      return send(await meals(env));
     case "POST meals":
     case "PUT meals/:id": {
       const meal = id ? { ...body, id } : body;
@@ -148,6 +149,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!isDate(body.local_date) || !isNumber(body.kg, 400) || body.kg < 20) return bad();
       await env.DB.prepare("INSERT OR REPLACE INTO weights (local_date, kg) VALUES (?, ?)").bind(body.local_date, body.kg).run();
       return json({ ok: true });
+    case "DELETE weights/:id":
+      if (!isDate(id)) return bad();
+      await env.DB.prepare("DELETE FROM weights WHERE local_date = ?").bind(id).run();
+      return json({ ok: true });
     case "GET settings":
       return json(await settings(env));
     case "PUT settings": {
@@ -156,18 +161,14 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (profile) await env.DB.prepare("INSERT OR REPLACE INTO profile (id, json) VALUES (1, ?)").bind(JSON.stringify(profile)).run();
       if (body.goal_kg === null) await env.DB.prepare("DELETE FROM settings WHERE key = 'goal_kg'").run();
       if (isNumber(body.goal_kg, 400)) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('goal_kg', ?)").bind(body.goal_kg).run();
-      if (isNumber(body.target_kcal, 10000) && body.target_kcal > 0 && isDate(body.from_date))
+      if (isNumber(body.target_kcal, 10000) && isDate(body.from_date))
         await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal, protein_g, carbs_g, fat_g) VALUES (?, ?, ?, ?, ?)")
           .bind(body.from_date, Math.round(body.target_kcal), ...[body.protein_g, body.carbs_g, body.fat_g].map((g) => (isNumber(g, 2000) ? Math.round(g) : null))).run();
       return json(await settings(env));
     }
     case "GET export":
-      return json({
-        meals: await meals(env),
-        foods: await rows(env, "SELECT * FROM foods"),
-        weights: await rows(env, "SELECT * FROM weights"),
-        settings: await settings(env),
-      });
+      const rest = JSON.stringify({ foods: await rows(env, "SELECT * FROM foods"), weights: await rows(env, "SELECT * FROM weights"), settings: await settings(env) });
+      return send(`{"meals":${await meals(env)},${rest.slice(1)}`);
   }
   return json({ error: "Not found" }, 404);
 }

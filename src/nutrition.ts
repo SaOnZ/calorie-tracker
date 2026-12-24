@@ -23,6 +23,7 @@ export function plan(p: Profile, kg: number, goal_kg: number | null, measured?: 
     : p.pregnant ? "No calorie deficit while pregnant or breastfeeding."
     : p.eating_disorder ? "With a current or past eating disorder, plan your eating with a professional."
     : p.medical && !p.doctor_ok ? "Check a calorie deficit with your doctor first."
+    : bmi(kg, p.height_cm) < 18.5 ? "Your BMI is below 18.5, which is underweight."
     : bmi(kg, p.height_cm) < 20 ? "Your BMI is too close to underweight for a deficit."
     : goal_kg && bmi(goal_kg, p.height_cm) < 18.5 ? "Your goal weight would be underweight. Choose a higher one."
     : undefined;
@@ -49,7 +50,7 @@ export function plan(p: Profile, kg: number, goal_kg: number | null, measured?: 
   const protein_g = p.medical ? null : Math.round(p.protein_per_kg * Math.min(kg, 25 * (p.height_cm / 100) ** 2));
   const fat_g = Math.round((kcal * 0.25) / 9);
   const carbs_g = Math.max(0, Math.round((kcal - (protein_g ?? Math.round(kg * 0.8)) * 4 - fat_g * 9) / 4));
-  return { bmr: Math.round(bmr), tdee, kcal, protein_g, fat_g, carbs_g, fibre_g: 25, warnings, blocked, no_target: p.pregnant };
+  return { bmr: Math.round(bmr), tdee, kcal, protein_g, fat_g, carbs_g, fibre_g: 25, warnings, blocked, no_target: p.pregnant || p.age < 18 || bmi(kg, p.height_cm) < 18.5 };
 }
 
 const DAY = 86_400_000;

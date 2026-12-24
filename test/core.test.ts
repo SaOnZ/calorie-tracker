@@ -26,6 +26,7 @@ describe("core", () => {
   it("uses the target that applied on that day", () => {
     const targets = [{ from_date: "2026-12-10", kcal: 2100 }, { from_date: "2026-12-20", kcal: 1900 }];
     expect(["2026-12-01", "2026-12-19", "2026-12-20"].map((d) => targetFor(targets, d))).toEqual([2100, 2100, 1900]);
-    expect(targetFor([], "2026-12-20")).toBe(2000);
+    expect(targetFor([], "2026-12-20")).toBeNull();
+    expect(targetFor([...targets, { from_date: "2026-12-22", kcal: 0 }], "2026-12-23")).toBeNull();
   });
 });

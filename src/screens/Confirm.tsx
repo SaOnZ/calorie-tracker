@@ -6,7 +6,7 @@ import { isAmount, total, type Meal } from "../core.ts";
 // An emptied field is not zero.
 const number = (value: string) => (value === "" ? NaN : Number(value));
 
-type Props = { draft: Draft; data: Data; onChange: (draft: Draft) => void; onAdd: () => void; onDiscard: () => void; onSaved: () => Promise<void>; onFoods: () => Promise<void> };
+type Props = { draft: Draft; data: Data; onChange: React.Dispatch<React.SetStateAction<Draft | null>>; onAdd: () => void; onDiscard: () => void; onSaved: () => Promise<void>; onFoods: () => Promise<void> };
 
 const food = (i: DraftItem) => ({ name: i.name, barcode: i.barcode ?? null, kcal_100g: i.kcal_100g, protein_100g: i.protein_100g, carbs_100g: i.carbs_100g, fat_100g: i.fat_100g, default_grams: i.grams });
 const NUMBERS = [["kcal_100g", "kcal", 900], ["protein_100g", "protein", 100], ["carbs_100g", "carbs", 100], ["fat_100g", "fat", 100]] as const;
@@ -14,7 +14,9 @@ const NUMBERS = [["kcal_100g", "kcal", 900], ["protein_100g", "protein", 100], [
 export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFoods }: Props) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const edit = (key: string, patch: Partial<DraftItem>) => onChange({ ...draft, items: draft.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) });
+  // Always change the latest draft: a slow request must not put back an older copy.
+  const change = (patch: (d: Draft) => Partial<Draft>) => onChange((d) => d && { ...d, ...patch(d) });
+  const edit = (key: string, patch: Partial<DraftItem>) => change((d) => ({ items: d.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) }));
   const valid = draft.items.length > 0 && draft.items.every(isAmount);
 
   async function save() {
@@ -37,12 +39,12 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     <h1>Check meal</h1>
     <div className="card">
       <div className="row">
-        <select aria-label="Meal type" value={draft.type} onChange={(e) => onChange({ ...draft, type: e.target.value as Meal["type"] })}>
+        <select aria-label="Meal type" value={draft.type} onChange={(e) => change(() => ({ type: e.target.value as Meal["type"] }))}>
           {["Breakfast", "Lunch", "Dinner", "Snack"].map((t) => <option key={t}>{t}</option>)}
         </select>
-        <input type="time" aria-label="Time" value={draft.eaten_at} onChange={(e) => e.target.value && onChange({ ...draft, eaten_at: e.target.value.slice(0, 5) })} />
+        <input type="time" aria-label="Time" value={draft.eaten_at} onChange={(e) => e.target.value && change(() => ({ eaten_at: e.target.value.slice(0, 5) }))} />
       </div>
-      <label>Date<input type="date" value={draft.local_date} onChange={(e) => e.target.value && onChange({ ...draft, local_date: e.target.value })} /></label>
+      <label>Date<input type="date" value={draft.local_date} onChange={(e) => e.target.value && change(() => ({ local_date: e.target.value }))} /></label>
     </div>
     {draft.items.some((i) => i.source === "photo" || i.source === "text") && <p className="mute">AI estimates. Check the grams before saving.</p>}
     {draft.items.map((i) => <div className="card" key={i.key}>
@@ -60,7 +62,7 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
           try { await api("foods", "POST", food(i)); await onFoods(); }
           catch (e) { edit(i.key, { kept: false }); setError((e as Error).message); }
         }}>{i.kept ? "★ Saved" : "☆ Save as food"}</button>
-        <button className="link" onClick={() => onChange({ ...draft, items: draft.items.filter((x) => x.key !== i.key) })}>Remove</button>
+        <button className="link" onClick={() => change((d) => ({ items: d.items.filter((x) => x.key !== i.key) }))}>Remove</button>
       </div>
     </div>)}
     <button className="btn alt" onClick={onAdd}>+ Add item</button>

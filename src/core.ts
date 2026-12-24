@@ -50,6 +50,7 @@ export type Target = { from_date: string; kcal: number; protein_g?: number | nul
 
 // The target that applied on a day; days before the first target use the first one.
 export const targetOn = (targets: Target[], date: string): Target | undefined => targets.findLast((t) => t.from_date <= date) ?? targets[0];
-export const targetFor = (targets: Target[], date: string) => targetOn(targets, date)?.kcal ?? 2000;
+// null means no target: none set yet, or stored as 0 because none should be given.
+export const targetFor = (targets: Target[], date: string) => targetOn(targets, date)?.kcal || null;
 
 export const mealType = (hour: number): Meal["type"] => (hour < 11 ? "Breakfast" : hour < 16 ? "Lunch" : hour < 22 ? "Dinner" : "Snack");

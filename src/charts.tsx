@@ -1,6 +1,6 @@
 import type { Weight } from "./app.tsx";
 
-type Bar = { date: string; kcal: number; target: number };
+type Bar = { date: string; kcal: number; target: number | null };
 const day = (date: string) => Number(date.slice(8));
 
 // Invisible hit area, larger than the mark, for touch, mouse and keyboard.
@@ -24,21 +24,21 @@ export function WeightChart({ weights, goal, pick }: { weights: Weight[]; goal: 
 }
 
 export function CalorieChart({ bars, pick }: { bars: Bar[]; pick: (t: string) => void }) {
-  const max = Math.max(...bars.map((b) => Math.max(b.kcal, b.target))) * 1.1;
+  const max = Math.max(...bars.map((b) => Math.max(b.kcal, b.target ?? 0)), 1) * 1.1;
   const w = 290 / bars.length, y = (v: number) => 120 - (v / max) * 110;
   return <>
     <svg className="chart" viewBox="0 0 330 140">
       {bars.map((b, n) => {
-        const x = 30 + n * w + 1, bw = w - 2, top = y(b.kcal), r = Math.min(4, (120 - top) / 2), over = b.kcal > b.target;
+        const x = 30 + n * w + 1, bw = w - 2, top = y(b.kcal), r = Math.min(4, (120 - top) / 2), over = b.target !== null && b.kcal > b.target;
         return <g key={b.date}>
           {b.kcal > 0 && <path d={`M${x} 120V${top + r}q0-${r} ${r}-${r}h${bw - 2 * r}q${r} 0 ${r} ${r}V120z`} fill={over ? "var(--warn)" : "var(--acc)"} />}
           {over && <text x={x + bw / 2} y={top - 3} textAnchor="middle">▲</text>}
           <text x={x + bw / 2} y="134" textAnchor="middle">{day(b.date)}</text>
-          <line x1={x - 1} x2={x + bw + 1} y1={y(b.target)} y2={y(b.target)} stroke="var(--ink)" strokeDasharray="4 3" />
-          <Hit x={x} w={bw} text={`${b.date}: ${b.kcal ? `${b.kcal} kcal${over ? ", over" : ""}` : "nothing logged"} (target ${b.target})`} pick={pick} />
+          {b.target && <line x1={x - 1} x2={x + bw + 1} y1={y(b.target)} y2={y(b.target)} stroke="var(--ink)" strokeDasharray="4 3" />}
+          <Hit x={x} w={bw} text={`${b.date}: ${b.kcal ? `${b.kcal} kcal${over ? ", over" : ""}` : "nothing logged"} ${b.target ? `(target ${b.target})` : "(no target)"}`} pick={pick} />
         </g>;
       })}
-      <text x="0" y={y(bars.at(-1)!.target) + 3}>{bars.at(-1)!.target}</text>
+      {bars.at(-1)!.target && <text x="0" y={y(bars.at(-1)!.target!) + 3}>{bars.at(-1)!.target}</text>}
     </svg>
     <div className="mute">Dashed line is your target. ▲ marks a day over it.</div>
   </>;
