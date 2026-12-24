@@ -1,0 +1,144 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { isAmount, isFood, isNumber } from "../src/core.ts";
+import { analyze } from "./ai.ts";
+
+export type Env = {
+  DB: D1Database;
+  AI: { run(model: string, input: unknown): Promise<unknown> };
+  APP_TOKEN: string;
+  GROQ_API_KEY: string;
+  GROQ_MODEL: string;
+  FALLBACK_MODEL: string;
+};
+
+const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+const bad = (error = "Invalid request") => json({ error }, 400);
+const cookie = (value: string, age: number) => ({ "set-cookie": `session=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict` });
+
+// Comparing digests keeps the time independent of how much of the token matches.
+async function same(a: string, b: string) {
+  const [x, y] = await Promise.all([a, b].map(async (s) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))));
+  return x.reduce((diff, byte, i) => diff | (byte ^ y[i]), 0) === 0;
+}
+
+const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const SOURCES = ["photo", "text", "barcode", "saved", "manual"];
+const isMeal = (m: any) =>
+  typeof m?.id === "string" && m.id.length > 0 && m.id.length <= 64 && isDate(m.local_date) && /^\d{2}:\d{2}$/.test(m.eaten_at) &&
+  ["Breakfast", "Lunch", "Dinner", "Snack"].includes(m.type) && Array.isArray(m.items) && m.items.length > 0 && m.items.length <= 100 &&
+  m.items.every((i: any) => isAmount(i) && SOURCES.includes((i as any).source));
+
+const rows = async (env: Env, sql: string) => (await env.DB.prepare(sql).all<any>()).results;
+
+async function meals(env: Env) {
+  const [list, items] = await Promise.all([rows(env, "SELECT * FROM meals ORDER BY local_date DESC, eaten_at"), rows(env, "SELECT * FROM items ORDER BY id")]);
+  const byMeal = Map.groupBy(items, (i: any) => i.meal_id);
+  return list.map((m) => ({ ...m, items: (byMeal.get(m.id) ?? []).map(({ id, meal_id, ...item }: any) => item) }));
+}
+
+async function saveMeal(env: Env, m: any) {
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR REPLACE INTO meals (id, local_date, eaten_at, type) VALUES (?, ?, ?, ?)").bind(m.id, m.local_date, m.eaten_at, m.type),
+    env.DB.prepare("DELETE FROM items WHERE meal_id = ?").bind(m.id),
+    ...m.items.map((i: any) =>
+      env.DB.prepare("INSERT INTO items (meal_id, name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(m.id, i.name, i.grams, i.kcal_100g, i.protein_100g, i.carbs_100g, i.fat_100g, i.source)),
+  ]);
+}
+
+const settings = async (env: Env) => ({
+  goal_kg: (await rows(env, "SELECT value FROM settings WHERE key = 'goal_kg'"))[0]?.value ?? null,
+  targets: await rows(env, "SELECT from_date, kcal FROM targets ORDER BY from_date"),
+});
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const [, , resource, id] = new URL(request.url).pathname.split("/");
+  const method = request.method;
+  let body: any;
+  if (method === "POST" || method === "PUT") {
+    const text = await request.text();
+    if (text.length > 3_000_000) return json({ error: "Too large" }, 413);
+    try { body = text ? JSON.parse(text) : {}; } catch { return bad(); }
+  }
+
+  if (resource === "login" && method === "POST") {
+    if (!env.APP_TOKEN || typeof body?.token !== "string" || !(await same(body.token, env.APP_TOKEN))) return json({ error: "Wrong token" }, 401);
+    return json({ ok: true }, 200, cookie(encodeURIComponent(env.APP_TOKEN), 31536000));
+  }
+  const session = request.headers.get("cookie")?.match(/(?:^|;\s*)session=([^;]*)/)?.[1];
+  if (!env.APP_TOKEN || !session || !(await same(decodeURIComponent(session), env.APP_TOKEN))) return json({ error: "Please log in" }, 401);
+
+  switch (`${method} ${resource}${id ? "/:id" : ""}`) {
+    case "POST logout":
+      return json({ ok: true }, 200, cookie("", 0));
+    case "POST analyze": {
+      const image = typeof body.image === "string" && body.image.startsWith("data:image/") ? body.image : undefined;
+      const text = typeof body.text === "string" ? body.text.trim().slice(0, 1000) : "";
+      if (!image && !text) return bad("Send a photo or a description");
+      try { return json(await analyze(env, image, text)); }
+      catch (error) {
+        console.error("Fallback AI failed:", String(error));
+        return json({ error: "AI is unavailable. Enter the food by hand." }, 502);
+      }
+    }
+    case "GET meals":
+      return json(await meals(env));
+    case "POST meals":
+    case "PUT meals/:id": {
+      const meal = id ? { ...body, id } : body;
+      if (!isMeal(meal)) return bad();
+      await saveMeal(env, meal);
+      return json({ ok: true });
+    }
+    case "DELETE meals/:id":
+      await env.DB.batch([env.DB.prepare("DELETE FROM items WHERE meal_id = ?").bind(id), env.DB.prepare("DELETE FROM meals WHERE id = ?").bind(id)]);
+      return json({ ok: true });
+    case "GET foods":
+      return json(await rows(env, "SELECT * FROM foods ORDER BY name"));
+    case "POST foods":
+    case "PUT foods/:id": {
+      const barcode = typeof body.barcode === "string" && /^\d{3,14}$/.test(body.barcode) ? body.barcode : null;
+      if (!isFood(body) || !isNumber((body as any).default_grams, 3000)) return bad();
+      const f: any = body;
+      const values = [f.name, barcode, f.kcal_100g, f.protein_100g, f.carbs_100g, f.fat_100g, f.default_grams];
+      if (id) await env.DB.prepare("UPDATE foods SET name=?, barcode=?, kcal_100g=?, protein_100g=?, carbs_100g=?, fat_100g=?, default_grams=? WHERE id=?").bind(...values, Number(id)).run();
+      else await env.DB.prepare("INSERT OR REPLACE INTO foods (name, barcode, kcal_100g, protein_100g, carbs_100g, fat_100g, default_grams) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...values).run();
+      return json({ ok: true });
+    }
+    case "DELETE foods/:id":
+      await env.DB.prepare("DELETE FROM foods WHERE id = ?").bind(Number(id)).run();
+      return json({ ok: true });
+    case "GET weights":
+      return json(await rows(env, "SELECT * FROM weights ORDER BY local_date"));
+    case "POST weights":
+      if (!isDate(body.local_date) || !isNumber(body.kg, 400) || body.kg < 20) return bad();
+      await env.DB.prepare("INSERT OR REPLACE INTO weights (local_date, kg) VALUES (?, ?)").bind(body.local_date, body.kg).run();
+      return json({ ok: true });
+    case "GET settings":
+      return json(await settings(env));
+    case "PUT settings":
+      if (isNumber(body.goal_kg, 400)) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('goal_kg', ?)").bind(body.goal_kg).run();
+      if (isNumber(body.target_kcal, 10000) && body.target_kcal > 0 && isDate(body.from_date))
+        await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal) VALUES (?, ?)").bind(body.from_date, Math.round(body.target_kcal)).run();
+      return json(await settings(env));
+    case "GET export":
+      return json({
+        meals: await meals(env),
+        foods: await rows(env, "SELECT * FROM foods"),
+        weights: await rows(env, "SELECT * FROM weights"),
+        settings: await settings(env),
+      });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env) {
+    try { return await route(request, env); }
+    catch (error) {
+      console.error(error);
+      return json({ error: "Server error" }, 500);
+    }
+  },
+};
