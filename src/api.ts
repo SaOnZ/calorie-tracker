@@ -13,7 +13,7 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
 }
 
 export async function lookupBarcode(code: string) {
-  const res = await fetch(`https://world.openfoodfacts.org/api/v3.4/product/${encodeURIComponent(code)}?fields=product_name,nutriments`);
+  const res = await fetch(`https://world.openfoodfacts.org/api/v3.4/product/${encodeURIComponent(code)}?fields=product_name,serving_quantity,nutriments`);
   if (res.status === 404) return null;
   if (!res.ok) throw new ApiError(res.status, `Open Food Facts failed (${res.status})`);
   return parseOffProduct(await res.json());

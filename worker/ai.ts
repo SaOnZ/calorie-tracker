@@ -4,18 +4,20 @@ import type { Env } from "./index.ts";
 export type AnalyzeMode = "meal" | "label";
 
 const MEAL_PROMPT = `You estimate food for a calorie log. The user is likely in Malaysia.
-Reply with JSON only: {"items":[{"name":string,"grams":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number}]}
+Reply with JSON only: {"items":[{"name":string,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"grams":number}]}
 One entry per distinct food or drink component (e.g. rice, protein, gravy/kuah, sambal, egg, drink) rather than lumping a whole meal into one item.
-Estimate grams eaten carefully using visual cues (plate, bowl, utensil, container, or cup size; assume ~250-350 ml per cup and 1 ml ≈ 1 g for drinks) and any user note (e.g. half portion, kurang manis, kosong).
-Use cooked, as-eaten weights and per-100 g values. Count hidden cooking oil, santan, sugar, condensed/evaporated milk, and gravy.
-Keep kcal_100g consistent with 4*protein_100g + 4*carbs_100g + 9*fat_100g (within ~15%) and protein_100g + carbs_100g + fat_100g <= 100.`;
+kcal, protein_g, carbs_g and fat_g are the OVERALL TOTAL for the portion eaten (NOT per 100 g).
+grams is the estimated eaten weight/volume in g or ml (use 0 only if weight cannot be estimated).
+Estimate portion sizes carefully using visual cues (plate, bowl, utensil, container, or cup size; assume ~250-350 ml per cup and 1 ml ≈ 1 g for drinks) and any user note (e.g. half portion, kurang manis, kosong).
+Count hidden cooking oil, santan, sugar, condensed/evaporated milk, and gravy in the cooked, as-eaten totals.
+Keep kcal consistent with 4*protein_g + 4*carbs_g + 9*fat_g (within ~15%).`;
 
 const LABEL_PROMPT = `You read nutrition facts labels for a calorie log.
-Reply with JSON only: {"items":[{"name":string,"grams":number,"kcal_100g":number,"protein_100g":number,"carbs_100g":number,"fat_100g":number}]}
+Reply with JSON only: {"items":[{"name":string,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"grams":number}]}
 Return exactly one item with a concise product name.
-Read the per-100 g or per-100 ml column directly if shown; otherwise convert per-serving values to per-100 g/ml.
-If energy is only in kJ, divide by 4.184 to get kcal (never copy kJ into kcal_100g).
-Set grams to one serving size (or net weight/volume if single-serve, otherwise 100).`;
+If the label shows a per serving (or per pack/bottle/can) column, read those overall values directly and set grams to the serving weight/ml (or 0 if not printed).
+Only if the label ONLY prints a per 100 g or per 100 ml column, read those values directly and set grams to 100.
+If energy is only in kJ, divide by 4.184 to get kcal (never copy kJ into kcal).`;
 
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -26,13 +28,13 @@ const RESPONSE_SCHEMA = {
         type: "OBJECT",
         properties: {
           name: { type: "STRING" },
+          kcal: { type: "NUMBER" },
+          protein_g: { type: "NUMBER" },
+          carbs_g: { type: "NUMBER" },
+          fat_g: { type: "NUMBER" },
           grams: { type: "NUMBER" },
-          kcal_100g: { type: "NUMBER" },
-          protein_100g: { type: "NUMBER" },
-          carbs_100g: { type: "NUMBER" },
-          fat_100g: { type: "NUMBER" },
         },
-        required: ["name", "grams", "kcal_100g", "protein_100g", "carbs_100g", "fat_100g"],
+        required: ["name", "kcal", "protein_g", "carbs_g", "fat_g", "grams"],
       },
     },
   },

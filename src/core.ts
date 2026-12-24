@@ -1,33 +1,45 @@
 export type Source = "photo" | "text" | "barcode" | "saved" | "manual";
-export type Food = { name: string; kcal_100g: number; protein_100g: number; carbs_100g: number; fat_100g: number };
-export type Item = Food & { grams: number; source: Source };
+export type Food = { name: string; kcal: number; protein_g: number; carbs_g: number; fat_g: number };
 export type AiItem = Food & { grams: number };
+export type Item = AiItem & { source: Source };
 
-export const total = (items: Item[], key: "kcal" | "protein" | "carbs" | "fat") =>
-  Math.round(items.reduce((sum, i) => sum + ((i[`${key}_100g`] * i.grams) / 100 || 0), 0));
+export const total = (items: Item[], key: "kcal" | "protein" | "carbs" | "fat") => {
+  const field = key === "kcal" ? "kcal" : (`${key}_g` as const);
+  return Math.round(items.reduce((sum, i) => sum + (Number.isFinite(i[field]) ? i[field] : 0), 0));
+};
 
 export const isNumber = (v: unknown, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
 
 export function isFood(v: any): v is Food {
-  return typeof v?.name === "string" && v.name.trim() !== "" && v.name.length <= 200 && isNumber(v.kcal_100g, 900) &&
-    [v.protein_100g, v.carbs_100g, v.fat_100g].every((n) => isNumber(n, 100));
+  return typeof v?.name === "string" && v.name.trim() !== "" && v.name.length <= 200 && isNumber(v.kcal, 5000) &&
+    [v.protein_g, v.carbs_g, v.fat_g].every((n) => isNumber(n, 500));
 }
 
-export const isAmount = (v: any): v is AiItem => isFood(v) && isNumber((v as any).grams, 3000);
+export const isAmount = (v: any): v is AiItem => isFood(v) && isNumber((v as any).grams, 5000);
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+export const fromPer100g = (grams: number, per100: { kcal: number; protein_g: number; carbs_g: number; fat_g: number }) => ({
+  grams: Math.round(grams),
+  kcal: Math.round((per100.kcal * grams) / 100),
+  protein_g: round1((per100.protein_g * grams) / 100),
+  carbs_g: round1((per100.carbs_g * grams) / 100),
+  fat_g: round1((per100.fat_g * grams) / 100),
+});
+
 export function parseAiItems(raw: string): AiItem[] {
-  const items = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))?.items;
-  if (!Array.isArray(items) || items.length < 1 || items.length > 30 || !items.every(isAmount)) throw new Error("Invalid AI reply");
-  if (items.some((i) => i.protein_100g + i.carbs_100g + i.fat_100g > 105)) throw new Error("Invalid AI reply");
-  return items.map(({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }) => ({
+  const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))?.items;
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 30) throw new Error("Invalid AI reply");
+  const items = parsed.map((i: any) => ({ ...i, grams: i?.grams ?? 0 }));
+  if (!items.every(isAmount)) throw new Error("Invalid AI reply");
+  if (items.some((i) => i.grams > 0 && i.protein_g + i.carbs_g + i.fat_g > i.grams * 1.15 + 5)) throw new Error("Invalid AI reply");
+  return items.map(({ name, grams, kcal, protein_g, carbs_g, fat_g }) => ({
     name,
     grams: Math.round(grams),
-    kcal_100g: Math.round(kcal_100g),
-    protein_100g: round1(protein_100g),
-    carbs_100g: round1(carbs_100g),
-    fat_100g: round1(fat_100g),
+    kcal: Math.round(kcal),
+    protein_g: round1(protein_g),
+    carbs_g: round1(carbs_g),
+    fat_g: round1(fat_g),
   }));
 }
 
@@ -61,17 +73,39 @@ export function parseScannedCode(raw: string): ScannedCode | null {
   return cleaned ? { key: cleaned } : null;
 }
 
-export function parseOffProduct(json: unknown): Food | null {
+export function parseOffProduct(json: unknown): AiItem | null {
   const product = (json as any)?.product;
   const n = product?.nutriments;
-  const food = {
-    name: String(product?.product_name || "Unnamed product").slice(0, 200),
-    kcal_100g: n?.["energy-kcal_100g"],
-    protein_100g: n?.proteins_100g ?? 0,
-    carbs_100g: n?.carbohydrates_100g ?? 0,
-    fat_100g: n?.fat_100g ?? 0,
-  };
-  return isFood(food) ? food : null;
+  const name = String(product?.product_name || "Unnamed product").slice(0, 200);
+  const rawServing = Number(product?.serving_quantity);
+  const servingQty = Number.isFinite(rawServing) && rawServing > 0 && rawServing <= 5000 ? Math.round(rawServing) : 0;
+
+  if (isNumber(n?.["energy-kcal_serving"], 5000)) {
+    const item = {
+      name,
+      grams: servingQty,
+      kcal: Math.round(n["energy-kcal_serving"]),
+      protein_g: round1(n.proteins_serving ?? 0),
+      carbs_g: round1(n.carbohydrates_serving ?? 0),
+      fat_g: round1(n.fat_serving ?? 0),
+    };
+    return isAmount(item) ? item : null;
+  }
+
+  if (isNumber(n?.["energy-kcal_100g"], 900)) {
+    const per100 = {
+      kcal: n["energy-kcal_100g"],
+      protein_g: n.proteins_100g ?? 0,
+      carbs_g: n.carbohydrates_100g ?? 0,
+      fat_g: n.fat_100g ?? 0,
+    };
+    const item = servingQty > 0
+      ? { name, ...fromPer100g(servingQty, per100) }
+      : { name, grams: 100, kcal: Math.round(per100.kcal), protein_g: round1(per100.protein_g), carbs_g: round1(per100.carbs_g), fat_g: round1(per100.fat_g) };
+    return isAmount(item) ? item : null;
+  }
+
+  return null;
 }
 
 export const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
