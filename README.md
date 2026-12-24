@@ -41,8 +41,9 @@ iPhone web app (React)
         │
         ▼
 Cloudflare Worker (serves the app and /api)
-  ├─► Groq vision model (main AI)
-  ├─► Workers AI (backup)
+  ├─► Gemini API (main AI, optional)
+  ├─► Groq vision model (backup AI, optional)
+  ├─► Workers AI (final backup)
   └─► D1 database
 ```
 
@@ -50,7 +51,7 @@ Cloudflare Worker (serves the app and /api)
 |---|---|
 | App | React, TypeScript, Vite |
 | Server and database | Cloudflare Workers, D1 |
-| AI | Groq `qwen/qwen3.8-27b`, backup Workers AI `gemma-4-26b-a4b-it` |
+| AI | Gemini `gemini-3.8-flash` (main), Groq `qwen/qwen3.8-27b` (backup), Workers AI `gemma-4-26b-a4b-it` (final backup) |
 | Barcodes | `zxing-wasm` on the phone, Open Food Facts for product data |
 | Tests | Vitest |
 
@@ -58,7 +59,7 @@ Model names are settings in `wrangler.jsonc`. Free limits and models can change.
 
 ## Set up your own
 
-You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, a free [Groq](https://console.groq.com) account, and Node.js with npm. The project installs its own Node 22 for its scripts.
+You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, a [Google AI Studio](https://aistudio.google.com) API key (optional: a free [Groq](https://console.groq.com) account as a backup), and Node.js with npm. The project installs its own Node 22 for its scripts.
 
 1. Install and sign in:
    ```
@@ -75,10 +76,11 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, a fre
    ```
    npm run deploy
    ```
-4. Set the two secrets. Use a long random login token, and save it in a password manager:
+4. Set the secrets. Use a long random login token, and save it in a password manager. `GROQ_API_KEY` is optional and acts as a backup if Gemini fails:
    ```
    openssl rand -hex 32
    npx wrangler secret put APP_TOKEN
+   npx wrangler secret put GEMINI_API_KEY
    npx wrangler secret put GROQ_API_KEY
    ```
 5. On the iPhone, open the address in Safari, tap **Share**, then **Add to Home Screen**. Log in from the installed app.
@@ -89,6 +91,7 @@ Create `.dev.vars` (ignored by git):
 
 ```
 APP_TOKEN=any-local-token
+GEMINI_API_KEY=your-gemini-key
 GROQ_API_KEY=your-groq-key
 ```
 
@@ -117,7 +120,8 @@ The backup AI (Workers AI) is off in local development.
 - One login token, kept as a Cloudflare secret. The browser gets a separate random session cookie.
 - Limits on wrong logins, an origin check, request size limits and security headers.
 - No secrets in this repository.
-- Meal photos and descriptions are sent to Groq or Cloudflare Workers AI. Your weight and profile are not sent to either. Photos are not stored by the app.
+- Meal photos and descriptions are sent to Gemini, Groq, or Cloudflare Workers AI. Your weight and profile are not sent to any of them. Photos are not stored by the app.
+- Note on Google AI Studio: the Free Tier may use prompts and photos to improve Google products; the Paid Tier (pay-as-you-go or claimed credits) does not.
 - Barcode lookups go from the phone to Open Food Facts.
 
 ## Limits

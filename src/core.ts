@@ -15,10 +15,20 @@ export function isFood(v: any): v is Food {
 
 export const isAmount = (v: any): v is AiItem => isFood(v) && isNumber((v as any).grams, 3000);
 
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
 export function parseAiItems(raw: string): AiItem[] {
-  const items = JSON.parse(raw.replace(/^\s*```(?:json)?|```\s*$/g, ""))?.items;
+  const items = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))?.items;
   if (!Array.isArray(items) || items.length < 1 || items.length > 30 || !items.every(isAmount)) throw new Error("Invalid AI reply");
-  return items.map(({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }) => ({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }));
+  if (items.some((i) => i.protein_100g + i.carbs_100g + i.fat_100g > 105)) throw new Error("Invalid AI reply");
+  return items.map(({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }) => ({
+    name,
+    grams: Math.round(grams),
+    kcal_100g: Math.round(kcal_100g),
+    protein_100g: round1(protein_100g),
+    carbs_100g: round1(carbs_100g),
+    fat_100g: round1(fat_100g),
+  }));
 }
 
 export function parseOffProduct(json: unknown): Food | null {

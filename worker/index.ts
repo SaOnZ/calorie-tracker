@@ -7,8 +7,11 @@ export type Env = {
   DB: D1Database;
   AI: { run(model: string, input: unknown): Promise<unknown> };
   APP_TOKEN: string;
-  GROQ_API_KEY: string;
-  GROQ_MODEL: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  GEMINI_THINKING?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
   FALLBACK_MODEL: string;
 };
 
@@ -109,8 +112,9 @@ async function route(request: Request, env: Env): Promise<Response> {
     case "POST analyze": {
       const image = typeof body.image === "string" && body.image.startsWith("data:image/") ? body.image : undefined;
       const text = typeof body.text === "string" ? body.text.trim().slice(0, 1000) : "";
+      const mode = body.mode === "label" ? "label" : "meal";
       if (!image && !text) return bad("Send a photo or a description");
-      try { return json(await analyze(env, image, text)); }
+      try { return json(await analyze(env, image, text, mode)); }
       catch (error) {
         console.error("Fallback AI failed:", String(error));
         return json({ error: "AI is unavailable. Enter the food by hand." }, 502);

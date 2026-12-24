@@ -6,7 +6,7 @@ import { total, type AiItem, type Item, type Source } from "../core.ts";
 import { shrinkPhoto } from "../photo.ts";
 
 type Mode = "menu" | "photo" | "text" | "barcode" | "notfound" | "saved" | "manual";
-type Props = { data: Data; onItems: (items: (Item & { barcode?: string })[]) => void; onBack: () => void };
+type Props = { data: Data; onItems: (items: (Item & { barcode?: string })[], meta?: { provider?: string; fallback?: boolean }) => void; onBack: () => void };
 
 export function AddFlow({ data, onItems, onBack }: Props) {
   const [mode, setMode] = useState<Mode>("menu");
@@ -28,10 +28,10 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     finally { if (alive.current) setBusy(""); }
   }
 
-  async function analyze(source: Source, input: { image?: string; text?: string }, barcode?: string) {
-    const { items } = await api<{ items: AiItem[] }>("analyze", "POST", input);
+  async function analyze(source: Source, input: { image?: string; text?: string }, barcode?: string, mode: "meal" | "label" = "meal") {
+    const { items, provider, fallback_reason } = await api<{ items: AiItem[]; provider?: string; fallback_reason?: string }>("analyze", "POST", { ...input, mode });
     // A nutrition label describes one product.
-    if (alive.current) onItems((barcode ? items.slice(0, 1) : items).map((i) => ({ ...i, source, barcode })));
+    if (alive.current) onItems((barcode ? items.slice(0, 1) : items).map((i) => ({ ...i, source, barcode })), { provider, fallback: Boolean(fallback_reason) });
   }
 
   const withFile = (work: (file: File) => Promise<void>) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -81,7 +81,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   if (mode === "notfound")
     return <>{header("Not found")}<div className="card">{code} is not in the database. Add it once and the next scan will find it.</div>
-      {picker("📷 Photograph nutrition label", async (file) => analyze("photo", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code))}
+      {picker("📷 Photograph nutrition label", async (file) => analyze("photo", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code, "label"))}
       <button className="btn alt" onClick={() => go("manual")}>Type values</button></>;
 
   if (mode === "saved") {

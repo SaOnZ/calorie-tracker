@@ -14,7 +14,7 @@ export type SavedFood = Food & { id: number; barcode: string | null; default_gra
 export type Weight = { local_date: string; kg: number };
 export type Data = { meals: Meal[]; foods: SavedFood[]; weights: Weight[]; goal_kg: number | null; targets: Target[]; profile: Profile | null };
 export type DraftItem = Item & { key: string; barcode?: string; kept?: boolean };
-export type Draft = Omit<Meal, "items"> & { items: DraftItem[] };
+export type Draft = Omit<Meal, "items"> & { items: DraftItem[]; aiProvider?: string; aiFallback?: boolean };
 
 export const draftItem = (item: Item & { barcode?: string }): DraftItem => ({ ...item, key: crypto.randomUUID() });
 
@@ -81,8 +81,12 @@ export function App() {
   const closeDraft = () => { setDraft(null); setAdding(false); };
 
   if (adding)
-    return <main><AddFlow data={data} onBack={() => setAdding(false)} onItems={(items) => {
-      setDraft((current) => { const base = current ?? newDraft(); return { ...base, items: [...base.items, ...items.map(draftItem)] }; });
+    return <main><AddFlow data={data} onBack={() => setAdding(false)} onItems={(items, meta) => {
+      setDraft((current) => {
+        const base = current ?? newDraft();
+        const ai = meta?.provider ? { aiProvider: meta.provider, aiFallback: meta.fallback } : {};
+        return { ...base, ...ai, items: [...base.items, ...items.map(draftItem)] };
+      });
       setAdding(false);
     }} /></main>;
 

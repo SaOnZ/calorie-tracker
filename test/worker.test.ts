@@ -16,6 +16,7 @@ function d1() {
 }
 
 const reply = (content: string, status = 200) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status });
+const geminiReply = (parts: object[], status = 200) => new Response(JSON.stringify({ candidates: [{ content: { parts } }] }), { status });
 const good = JSON.stringify({ items: [{ name: "Rice", grams: 180, kcal_100g: 130, protein_100g: 3, carbs_100g: 28, fat_100g: 0 }] });
 const meal = { id: "m1", local_date: "2026-12-24", eaten_at: "19:30", type: "Dinner", items: [{ name: "Rice", grams: 180, kcal_100g: 130, protein_100g: 3, carbs_100g: 28, fat_100g: 0, source: "photo" }] };
 
@@ -108,6 +109,56 @@ describe("analyze", () => {
     env.AI.run = vi.fn(async () => { throw new Error("quota"); });
     expect((await call("/api/analyze", "POST", { text: "rice" })).status).toBe(502);
     expect((await call("/api/analyze", "POST", {})).status).toBe(400);
+  });
+  it("uses Gemini first when configured, sends image inlineData, structured schema, and skips thought parts", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-3.8-flash";
+    env.GEMINI_THINKING = "LOW";
+    const fetchMock = vi.fn(async () => geminiReply([{ thought: true, text: "thinking..." }, { text: good }]));
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await (await call("/api/analyze", "POST", { text: "rice", image: "data:image/jpeg;base64,YWJj" })).json();
+    expect(out).toMatchObject({ provider: "gemini", items: [{ name: "Rice" }] });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
+    expect(url).not.toContain("key=");
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("gem-key");
+    const sent = JSON.parse(String(init.body));
+    expect(sent.contents[0].parts).toEqual([{ text: "rice" }, { inlineData: { mimeType: "image/jpeg", data: "YWJj" } }]);
+    expect(sent.generationConfig.responseMimeType).toBe("application/json");
+    expect(sent.generationConfig.responseSchema).toMatchObject({ type: "OBJECT", required: ["items"] });
+    expect(sent.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+  });
+  it("uses the nutrition-label prompt when mode is label", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-3.8-flash";
+    const fetchMock = vi.fn(async () => geminiReply([{ text: good }]));
+    vi.stubGlobal("fetch", fetchMock);
+    await call("/api/analyze", "POST", { text: "Read this.", mode: "label" });
+    const sent = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(sent.systemInstruction.parts[0].text).toContain("nutrition facts labels");
+    expect(sent.systemInstruction.parts[0].text).toContain("4.184");
+  });
+  it("falls back from Gemini to Groq when Gemini fails", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-3.8-flash";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("googleapis") ? geminiReply([], 429) : reply(good)));
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "groq", fallback_reason: "Error: Gemini 429" });
+  });
+  it("falls back from Gemini directly to Workers AI when Groq is omitted", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-3.8-flash";
+    delete env.GROQ_API_KEY;
+    const fetchMock = vi.fn(async () => geminiReply([], 503));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "workers-ai", fallback_reason: "Error: Gemini 503" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it("falls back from Gemini to Groq to Workers AI and records both reasons", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-3.8-flash";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("googleapis") ? geminiReply([], 429) : reply("", 500)));
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "workers-ai", fallback_reason: "Error: Gemini 429; Error: Groq 500" });
   });
 });
 

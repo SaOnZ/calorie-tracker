@@ -1,5 +1,5 @@
 // Redrawing on a canvas shrinks the upload and turns HEIC into JPEG.
-export async function shrinkPhoto(file: File, longest = 1024): Promise<string> {
+export async function shrinkPhoto(file: File, longest = 1280): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -10,7 +10,7 @@ export async function shrinkPhoto(file: File, longest = 1024): Promise<string> {
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
     canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.8);
+    return canvas.toDataURL("image/jpeg", 0.82);
   } finally {
     URL.revokeObjectURL(url);
   }
