@@ -41,11 +41,12 @@ export function Progress({ data, reload }: { data: Data; reload: () => Promise<v
     <div className="card">
       <b>Weight (kg)</b>
       {weights.length > 0 && <><div className="tip" role="status">{weightTip}</div><WeightChart weights={weights} goal={goal} pick={setWeightTip} /></>}
-      <form className="row" onSubmit={async (e) => {
+      <form className="row wrap" onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
         try {
-          await api("weights", "POST", { local_date: localDate(new Date()), kg: Number(new FormData(form).get("kg")) });
+          const entry = new FormData(form);
+          await api("weights", "POST", { local_date: String(entry.get("date") || localDate(new Date())), kg: Number(entry.get("kg")) });
           form.reset();
           setError("");
           await reload();
@@ -54,8 +55,18 @@ export function Progress({ data, reload }: { data: Data; reload: () => Promise<v
       }}>
         <input name="kg" type="number" inputMode="decimal" step="0.1" min="20" max="400" required placeholder="Today's weight" aria-label="Today's weight in kg" />
         <button className="btn small">Log</button>
+        <label className="wide">Date (leave empty for today)<input name="date" type="date" max={localDate(new Date())} /></label>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
+      {weights.length > 0 && <details><summary className="mute">Correct or delete a weigh-in</summary>
+        <p className="mute">To correct one, log it again with the same date.</p>
+        <table><tbody>{[...weights].reverse().map((w) => <tr key={w.local_date}><td>{w.local_date}: {w.kg} kg</td><td>
+          <button className="link" onClick={async () => {
+            if (!confirm(`Delete the weigh-in for ${w.local_date}?`)) return;
+            try { await api(`weights/${w.local_date}`, "DELETE"); setError(""); await reload(); }
+            catch (e) { setError((e as Error).message); }
+          }}>Delete</button></td></tr>)}</tbody></table>
+      </details>}
     </div>
     <div className="card">
       <b>Calories vs target</b>
@@ -63,7 +74,7 @@ export function Progress({ data, reload }: { data: Data; reload: () => Promise<v
       <div className="tip" role="status">{calorieTip}</div>
       <CalorieChart bars={bars} pick={setCalorieTip} />
       <details><summary className="mute">Show as table</summary><table><tbody>
-        {bars.map((b) => <tr key={b.date}><td>{b.date}</td><td>{b.kcal} / {b.target} kcal{b.kcal > b.target ? " (over)" : ""}</td></tr>)}
+        {bars.map((b) => <tr key={b.date}><td>{b.date}</td><td>{b.kcal}{b.target ? ` / ${b.target}` : ""} kcal{b.target && b.kcal > b.target ? " (over)" : ""}</td></tr>)}
       </tbody></table></details>
     </div>
     <RealBurn data={data} />

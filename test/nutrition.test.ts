@@ -30,6 +30,7 @@ describe("plan", () => {
   });
   it("gives no deficit close to underweight", () => { const p = plan(man, 56, null); expect(p.kcal).toBe(p.tdee); });
   it("offers no target at all while pregnant", () => expect(plan({ ...man, pregnant: true }, 80, 72).no_target).toBe(true));
+  it.each([[{ age: 17 }, 80], [{ sex: "female" as const, age: 75, height_cm: 150 }, 40]])("offers no target for %o", (patch, kg) => expect(plan({ ...man, ...patch }, kg, null).no_target).toBe(true));
   it("sets no protein target with a medical condition", () => expect(plan({ ...man, medical: true, doctor_ok: true }, 80, 72).protein_g).toBeNull());
   it("raises the target when the measured burn is higher, never lowers it", () => {
     expect(plan(man, 80, 72, 2900).kcal).toBe(2400);

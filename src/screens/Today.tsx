@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Data } from "../app.tsx";
-import { plan } from "../nutrition.ts";
+import { FLOOR, plan } from "../nutrition.ts";
 import { localDate, streak, targetFor, targetOn, total, type Meal } from "../core.ts";
 
 const ICONS = { Breakfast: "🌅", Lunch: "☀️", Dinner: "🌙", Snack: "🍪" };
@@ -10,17 +10,24 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
   const meals = data.meals.filter((m) => m.local_date === today);
   const all = meals.flatMap((m) => m.items);
   const logged = new Set(data.meals.map((m) => m.local_date));
-  const target = targetFor(data.targets, today), eaten = total(all, "kcal"), left = target - eaten;
+  const target = targetFor(data.targets, today), eaten = total(all, "kcal"), left = target === null ? null : target - eaten;
   const days = streak([...logged], today);
-  const message = left < 0 ? "Over today. One day does not undo your progress." : meals.length ? "Logged and on track. Nice work!" : "Log a meal to keep your streak going 🔥";
+  const message = left === null ? "Logging only. No calorie target is set." : left < 0 ? "Over today. One day does not undo your progress." : meals.length ? "Logged and on track. Nice work!" : "Log a meal to keep your streak going 🔥";
 
   // Weight changes after the plan was made, so check the safety rules again.
   const kg = data.weights.at(-1)?.kg;
   const check = data.profile && kg ? plan(data.profile, kg, data.goal_kg) : null;
-  const unsafe = check && (check.blocked || (data.goal_kg && kg! <= data.goal_kg)) && target < check.tdee - 100; // small weigh-in changes are not a deficit
+  const floor = FLOOR[data.profile?.sex ?? "female"];
+  const reached = !!data.goal_kg && !!kg && kg <= data.goal_kg;
+  const unsafe = target === null ? null
+    : check?.no_target ? (target < check.tdee ? `${check.blocked} Check with your doctor that this target is right for you.` : null)
+    // A small person can burn less than the floor, so maintenance itself is not flagged.
+    : target < Math.min(floor, check ? check.tdee - 100 : floor) ? `Your target is below the ${floor} kcal minimum. Update your plan in Settings.`
+    : check && (check.blocked || reached) && target < check.tdee - 100 ? `${check.blocked ?? "You reached your goal weight."} Update your plan in Settings.` // small weigh-in changes are not a deficit
+    : null;
 
   const [ring, setRing] = useState(0);
-  useEffect(() => { const t = setTimeout(() => setRing(Math.min(1, eaten / target)), 50); return () => clearTimeout(t); }, [eaten, target]);
+  useEffect(() => { const t = setTimeout(() => setRing(target ? Math.min(1, eaten / target) : 0), 50); return () => clearTimeout(t); }, [eaten, target]);
 
   const monday = new Date();
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
@@ -32,13 +39,13 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
 
   return <>
     <div className="row"><h1>Today</h1><b>🔥 {days} day streak</b></div>
-    {unsafe && <p role="alert" className="error">{check.blocked ?? "You reached your goal weight."} Update your plan in Settings.</p>}
+    {unsafe && <p role="alert" className="error">{unsafe}</p>}
     <div className="hero">
       <div className="ring">
         <svg viewBox="0 0 190 190" aria-hidden="true"><circle cx="95" cy="95" r="80" stroke="#ffffff33" /><circle className="value" cx="95" cy="95" r="80" style={{ strokeDashoffset: 503 * (1 - ring) }} /></svg>
-        <div><b>{Math.abs(left)}</b>kcal {left < 0 ? "over" : "left"}<small>{eaten} of {target}</small></div>
+        {left === null ? <div><b>{eaten}</b>kcal eaten</div> : <div><b>{Math.abs(left)}</b>kcal {left < 0 ? "over" : "left"}<small>{eaten} of {target}</small></div>}
       </div>
-      <p><b>{message}</b></p>
+      <p><b>{unsafe ? "Please check your plan." : message}</b></p>
       <div className="macros">{(["protein", "carbs", "fat"] as const).map((k) => {
         const goal = targetOn(data.targets, today)?.[`${k}_g`];
         return <div key={k}><b>{total(all, k)}{goal ? ` / ${goal}` : ""} g</b>{k}{goal ? <span className="bar"><i style={{ width: `${Math.min(100, (total(all, k) / goal) * 100)}%` }} /></span> : null}</div>;

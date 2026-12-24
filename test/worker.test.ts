@@ -73,6 +73,11 @@ describe("auth", () => {
     expect(res.status).toBe(413);
     expect(sent).toBeLessThan(10);
   });
+  it("does not let strangers block a network that has logged in before", async () => {
+    for (let i = 0; i < 50; i++) await login("bad", `10.0.0.${i}`);
+    expect((await login("secret", "1.1.1.1")).status).toBe(200);
+    expect((await login("secret", "9.9.9.9")).status).toBe(429);
+  });
   it("caps wrong tokens across all addresses", async () => {
     for (let i = 0; i < 50; i++) await login("bad", `10.0.0.${i}`);
     expect((await login("bad", "10.0.1.1")).status).toBe(429);
@@ -123,6 +128,23 @@ describe("data", () => {
     expect(out.profile).toEqual(profile);
     expect(out.targets[0]).toEqual({ from_date: "2026-12-24", kcal: 1905, protein_g: 116, carbs_g: 241, fat_g: 53 });
     expect((await call("/api/settings", "PUT", { profile: { ...profile, age: "x" } })).status).toBe(400);
+  });
+  it("can record that there is no target", async () => {
+    const out: any = await (await call("/api/settings", "PUT", { target_kcal: 0, from_date: "2026-12-24" })).json();
+    expect(out.targets).toEqual([{ from_date: "2026-12-24", kcal: 0, protein_g: null, carbs_g: null, fat_g: null }]);
+  });
+  it("deletes a weigh-in", async () => {
+    await call("/api/weights", "POST", { local_date: "2026-12-20", kg: 87 });
+    await call("/api/weights/2026-12-20", "DELETE");
+    expect(await (await call("/api/weights")).json()).toEqual([]);
+  });
+  it("lists meals newest day first with items in the order added", async () => {
+    const two = [meal.items[0], { ...meal.items[0], name: 'Egg "kampung"' }];
+    await call("/api/meals", "POST", { ...meal, id: "old", local_date: "2026-12-01" });
+    await call("/api/meals", "POST", { ...meal, id: "new", items: two });
+    const list: any = await (await call("/api/meals")).json();
+    expect(list.map((m: any) => m.id)).toEqual(["new", "old"]);
+    expect(list[0].items).toEqual(two);
   });
   it("clears the goal weight", async () => {
     await call("/api/settings", "PUT", { goal_kg: 72 });

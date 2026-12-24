@@ -16,6 +16,6 @@ Estimates for a healthy adult, not medical advice. Most papers were checked from
 | Real TDEE needs about 4 weeks of data | https://pmc.ncbi.nlm.nih.gov/articles/PMC3127505/ |
 | Who should not self-direct a deficit | https://www.niddk.nih.gov/health-information/weight-management/body-weight-planner |
 
-Judgement calls, not from a source: no deficit under BMI 20 or at the goal weight, a measured burn can raise the target but not lower it, no protein target with a medical condition, the 25% of TDEE deficit cap, protein set from the weight at BMI 25 when heavier, days under 800 kcal treated as incomplete, the 23-day and 16-weigh-in minimums, and limiting the real TDEE to within 25% of the formula.
+Judgement calls, not from a source: no deficit under BMI 20 or at the goal weight, no target at all when pregnant, under 18 or under BMI 18.5, a measured burn can raise the target but not lower it, no protein target with a medical condition, the 25% of TDEE deficit cap, protein set from the weight at BMI 25 when heavier, days under 800 kcal treated as incomplete, the 23-day and 16-weigh-in minimums, and limiting the real TDEE to within 25% of the formula.
 
 The RNI puts protein at 10 to 20% of energy. A protein target during a deficit can be above that.

@@ -30,16 +30,20 @@ export async function login(env: Env, address: string, token: unknown): Promise<
   const counts = async () => (await all(env, "SELECT COUNT(*) AS everyone, COALESCE(SUM(ip = ? AND at >= ?), 0) AS here FROM login_attempts", ip, now - WINDOW_IP))[0];
   // Read first: once locked, hammering must not use up the daily database writes.
   const before = await counts();
-  if (before.here >= MAX_IP || before.everyone >= MAX_ALL) return { status: 429 };
+  // Strangers can fill the shared cap, so it does not apply to a network that has logged in before.
+  const known = (await all(env, "SELECT 1 FROM known_networks WHERE network = ?", ip)).length > 0;
+  const locked = (here: number, everyone: number) => here > MAX_IP || (!known && everyone > MAX_ALL);
+  if (locked(before.here + 1, before.everyone + 1)) return { status: 429 };
   // Count before checking the token, so parallel guesses cannot slip past the limit.
   await run(env, "INSERT INTO login_attempts (ip, at) VALUES (?, ?)", ip, now);
   const count = await counts();
-  if (count.here > MAX_IP || count.everyone > MAX_ALL) return { status: 429 };
+  if (locked(count.here, count.everyone)) return { status: 429 };
   // Comparing digests keeps the time independent of how much of the token matches.
   if (!env.APP_TOKEN || typeof token !== "string" || (await sha256(token)) !== (await sha256(env.APP_TOKEN))) return { status: 401 };
 
   const id = hex(crypto.getRandomValues(new Uint8Array(32)));
   await run(env, "DELETE FROM login_attempts WHERE ip = ?", ip);
+  await run(env, "INSERT OR REPLACE INTO known_networks (network, seen_at) VALUES (?, ?)", ip, now);
   await run(env, "DELETE FROM sessions WHERE expires_at < ?", now);
   await run(env, "INSERT INTO sessions (id_hash, token_hash, expires_at) VALUES (?, ?, ?)", await sha256(id), await sha256(env.APP_TOKEN), now + LIFETIME);
   return { status: 200, cookie: cookie(id, LIFETIME / 1000) };

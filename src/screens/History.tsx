@@ -26,8 +26,8 @@ export function History({ data, reload, onOpen }: { data: Data; reload: () => Pr
       const kcal = total(meals.flatMap((m) => m.items), "kcal"), target = targetFor(data.targets, date);
       return <div key={date}>
         <button className="card" aria-expanded={open === date} onClick={() => setOpen(open === date ? "" : date)}>
-          <div className="row"><b>{label(date)}</b><span className={kcal > target ? "warn" : ""}>{kcal} / {target}{kcal > target ? " ▲" : ""}</span></div>
-          <div className="bar"><i style={{ width: `${Math.min(100, (kcal / target) * 100)}%` }} /></div>
+          <div className="row"><b>{label(date)}</b><span className={target && kcal > target ? "warn" : ""}>{kcal}{target ? ` / ${target}` : " kcal"}{target && kcal > target ? " ▲" : ""}</span></div>
+          {target && <div className="bar"><i style={{ width: `${Math.min(100, (kcal / target) * 100)}%` }} /></div>}
         </button>
         {open === date && meals.map((m) => <div key={m.id} className="card nested">
           <div className="row"><b>{m.type} · {m.eaten_at}</b><b>{total(m.items, "kcal")} kcal</b></div>
