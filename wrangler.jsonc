@@ -1,0 +1,9 @@
+{
+  "name": "calorie-tracker",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "calorie-tracker", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "ai": { "binding": "AI" },
+  "vars": { "GROQ_MODEL": "qwen/qwen3.8-27b", "FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it" }
+}

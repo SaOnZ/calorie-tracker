@@ -1,0 +1,46 @@
+export type Source = "photo" | "text" | "barcode" | "saved" | "manual";
+export type Food = { name: string; kcal_100g: number; protein_100g: number; carbs_100g: number; fat_100g: number };
+export type Item = Food & { grams: number; source: Source };
+export type AiItem = Food & { grams: number };
+
+export const total = (items: Item[], key: "kcal" | "protein" | "carbs" | "fat") =>
+  Math.round(items.reduce((sum, i) => sum + (i[`${key}_100g`] * i.grams) / 100, 0));
+
+export const isNumber = (v: unknown, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
+
+export function isFood(v: any): v is Food {
+  return typeof v?.name === "string" && v.name.trim() !== "" && v.name.length <= 200 && isNumber(v.kcal_100g, 900) &&
+    [v.protein_100g, v.carbs_100g, v.fat_100g].every((n) => isNumber(n, 100));
+}
+
+export const isAmount = (v: any): v is AiItem => isFood(v) && isNumber((v as any).grams, 3000);
+
+export function parseAiItems(raw: string): AiItem[] {
+  const items = JSON.parse(raw.replace(/^\s*```(?:json)?|```\s*$/g, ""))?.items;
+  if (!Array.isArray(items) || items.length < 1 || items.length > 30 || !items.every(isAmount)) throw new Error("Invalid AI reply");
+  return items.map(({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }) => ({ name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g }));
+}
+
+export function parseOffProduct(json: unknown): Food | null {
+  const product = (json as any)?.product;
+  const n = product?.nutriments;
+  const food = {
+    name: String(product?.product_name || "Unnamed product").slice(0, 200),
+    kcal_100g: n?.["energy-kcal_100g"],
+    protein_100g: n?.proteins_100g ?? 0,
+    carbs_100g: n?.carbohydrates_100g ?? 0,
+    fat_100g: n?.fat_100g ?? 0,
+  };
+  return isFood(food) ? food : null;
+}
+
+export const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+export function streak(dates: string[], today: string): number {
+  const logged = new Set(dates);
+  const day = new Date(today + "T12:00:00");
+  if (!logged.has(today)) day.setDate(day.getDate() - 1);
+  let count = 0;
+  for (; logged.has(localDate(day)); day.setDate(day.getDate() - 1)) count++;
+  return count;
+}
