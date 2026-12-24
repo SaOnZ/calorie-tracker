@@ -9,7 +9,7 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/vite-plugin": "^1.72.4",
     "@cloudflare/workers-types": "^4.20260702.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

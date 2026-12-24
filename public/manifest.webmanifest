@@ -1,0 +1,1 @@
+{ "name": "Calorie tracker", "short_name": "Calories", "start_url": "/", "display": "standalone", "background_color": "#110e1c", "theme_color": "#7c3aed", "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }] }
