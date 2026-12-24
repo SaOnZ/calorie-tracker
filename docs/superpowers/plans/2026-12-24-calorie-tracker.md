@@ -14,6 +14,7 @@
 
 - Free tiers only, `*.workers.dev`, no domain.
 - Public repo `SaOnZ/calorie-tracker`. Scan for secrets and personal details before every push. Commit with the GitHub no-reply address.
+- Work on `feature/…`, `fix/…` or `docs/…` branches and open a pull request into `main`. Never commit to `main` directly; the user merges.
 - No secret in the frontend or in git. Secrets: `APP_TOKEN`, `GROQ_API_KEY`.
 - Groq `qwen/qwen3.8-27b`, `response_format: json_object`, `reasoning_effort: "none"`. Fallback `@cf/google/gemma-4-26b-a4b-it`, `enable_thinking: false`. Model names come from `wrangler.jsonc` vars.
 - Open Food Facts `GET /api/v3.4/product/{barcode}`.
