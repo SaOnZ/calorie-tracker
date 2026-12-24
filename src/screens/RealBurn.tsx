@@ -17,7 +17,7 @@ export function RealBurn({ data }: { data: Data }) {
     <div className="card">
       <b>Your real burn (TDEE)</b>
       {real.tdee
-        ? <><p>About <b>{real.tdee} kcal</b> a day. The formula says {formula}.</p><p className="mute">From the last 28 days. Assumes you logged everything.</p></>
+        ? <><p>About <b>{real.tdee} kcal</b> a day. The formula says {formula}.</p><p className="mute">From the last 28 days. Assumes you logged everything.{real.clamped ? " Your logs are far from the formula, so this was limited. Check for missed meals." : ""}</p></>
         : <><p className="mute">Needs 23 logged days and 16 weigh-ins within 28 days, after your first 2 weeks.</p><p className="mute">So far: {real.days} / 23 days, {real.weighIns} / 16 weigh-ins.</p></>}
     </div>
   );

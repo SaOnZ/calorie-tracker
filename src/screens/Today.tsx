@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Data } from "../app.tsx";
+import { plan } from "../nutrition.ts";
 import { localDate, streak, targetFor, targetOn, total, type Meal } from "../core.ts";
 
 const ICONS = { Breakfast: "🌅", Lunch: "☀️", Dinner: "🌙", Snack: "🍪" };
@@ -12,6 +13,11 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
   const target = targetFor(data.targets, today), eaten = total(all, "kcal"), left = target - eaten;
   const days = streak([...logged], today);
   const message = left < 0 ? "Over today. One day does not undo your progress." : meals.length ? "Logged and on track. Nice work!" : "Log a meal to keep your streak going 🔥";
+
+  // Weight changes after the plan was made, so check the safety rules again.
+  const kg = data.weights.at(-1)?.kg;
+  const check = data.profile && kg ? plan(data.profile, kg, data.goal_kg) : null;
+  const unsafe = check && (check.blocked || (data.goal_kg && kg! <= data.goal_kg)) && target < check.tdee;
 
   const [ring, setRing] = useState(0);
   useEffect(() => { const t = setTimeout(() => setRing(Math.min(1, eaten / target)), 50); return () => clearTimeout(t); }, [eaten, target]);
@@ -26,6 +32,7 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
 
   return <>
     <div className="row"><h1>Today</h1><b>🔥 {days} day streak</b></div>
+    {unsafe && <p role="alert" className="error">{check.blocked ?? "You reached your goal weight."} Update your plan in Settings.</p>}
     <div className="hero">
       <div className="ring">
         <svg viewBox="0 0 190 190" aria-hidden="true"><circle cx="95" cy="95" r="80" stroke="#ffffff33" /><circle className="value" cx="95" cy="95" r="80" style={{ strokeDashoffset: 503 * (1 - ring) }} /></svg>
