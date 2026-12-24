@@ -60,7 +60,7 @@ export function Progress({ data, reload }: { data: Data; reload: () => Promise<v
       {error && <p role="alert" className="error">{error}</p>}
       {weights.length > 0 && <details><summary className="mute">Correct or delete a weigh-in</summary>
         <p className="mute">To correct one, log it again with the same date.</p>
-        <table><tbody>{weights.slice(-30).reverse().map((w) => <tr key={w.local_date}><td>{w.local_date}: {w.kg} kg</td><td>
+        <table><tbody>{[...weights].reverse().map((w) => <tr key={w.local_date}><td>{w.local_date}: {w.kg} kg</td><td>
           <button className="link" onClick={async () => {
             if (!confirm(`Delete the weigh-in for ${w.local_date}?`)) return;
             try { await api(`weights/${w.local_date}`, "DELETE"); setError(""); await reload(); }

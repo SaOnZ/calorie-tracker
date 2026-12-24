@@ -20,9 +20,10 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
   const floor = FLOOR[data.profile?.sex ?? "female"];
   const reached = !!data.goal_kg && !!kg && kg <= data.goal_kg;
   const unsafe = target === null ? null
-    : check?.no_target ? check.blocked
-    : target < floor ? `Your target is below the ${floor} kcal minimum.`
-    : check && (check.blocked || reached) && target < check.tdee - 100 ? (check.blocked ?? "You reached your goal weight.") // small weigh-in changes are not a deficit
+    : check?.no_target ? (target < check.tdee ? `${check.blocked} Check with your doctor that this target is right for you.` : null)
+    // A small person can burn less than the floor, so maintenance itself is not flagged.
+    : target < Math.min(floor, check ? check.tdee - 100 : floor) ? `Your target is below the ${floor} kcal minimum. Update your plan in Settings.`
+    : check && (check.blocked || reached) && target < check.tdee - 100 ? `${check.blocked ?? "You reached your goal weight."} Update your plan in Settings.` // small weigh-in changes are not a deficit
     : null;
 
   const [ring, setRing] = useState(0);
@@ -38,7 +39,7 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
 
   return <>
     <div className="row"><h1>Today</h1><b>🔥 {days} day streak</b></div>
-    {unsafe && <p role="alert" className="error">{unsafe} Update your plan in Settings.</p>}
+    {unsafe && <p role="alert" className="error">{unsafe}</p>}
     <div className="hero">
       <div className="ring">
         <svg viewBox="0 0 190 190" aria-hidden="true"><circle cx="95" cy="95" r="80" stroke="#ffffff33" /><circle className="value" cx="95" cy="95" r="80" style={{ strokeDashoffset: 503 * (1 - ring) }} /></svg>
