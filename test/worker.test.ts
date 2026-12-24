@@ -47,6 +47,10 @@ describe("analyze", () => {
     vi.stubGlobal("fetch", vi.fn(async () => res));
     expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "workers-ai" });
   });
+  it("says why the main AI was skipped", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply("model not found", 404)));
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ fallback_reason: expect.stringContaining("Groq 404") });
+  });
   it("returns 502 when both fail and 400 for no input", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("", 500)));
     env.AI.run = vi.fn(async () => { throw new Error("quota"); });
