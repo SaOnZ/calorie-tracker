@@ -139,6 +139,15 @@ describe("analyze", () => {
     expect(sent.systemInstruction.parts[0].text).toContain("nutrition facts labels");
     expect(sent.systemInstruction.parts[0].text).toContain("4.184");
   });
+  it("falls back across comma-separated Gemini models before Groq", async () => {
+    env.GEMINI_API_KEY = "gem-key";
+    env.GEMINI_MODEL = "gemini-primary, gemini-backup";
+    const fetchMock = vi.fn(async (url: string) => url.includes("gemini-primary") ? geminiReply([], 503) : geminiReply([{ text: good }]));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await (await call("/api/analyze", "POST", { text: "rice" })).json()).toMatchObject({ provider: "gemini", items: [{ name: "Rice" }] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String((fetchMock.mock.calls[1] as unknown as [string])[0])).toContain("gemini-backup:generateContent");
+  });
   it("falls back from Gemini to Groq when Gemini fails", async () => {
     env.GEMINI_API_KEY = "gem-key";
     env.GEMINI_MODEL = "gemini-3.8-flash";
@@ -203,6 +212,15 @@ describe("data", () => {
   });
   it.each([{ local_date: "2026-99-99" }, { eaten_at: "99:99" }, { eaten_at: ["19:30"] }, { local_date: "2026-02-30" }])("rejects %o", async (patch) => {
     expect((await call("/api/meals", "POST", { ...meal, ...patch })).status).toBe(400);
+  });
+  it("stores a QR code string in barcode and rejects control chars or oversized codes", async () => {
+    await call("/api/foods", "POST", { name: "Oat Milk", barcode: "https://brand.my/products/oat-milk", kcal_100g: 46, protein_100g: 1, carbs_100g: 7, fat_100g: 1.5, default_grams: 250 });
+    await call("/api/foods", "POST", { name: "Bad Code", barcode: "evil\x00code", kcal_100g: 100, protein_100g: 1, carbs_100g: 1, fat_100g: 1, default_grams: 100 });
+    await call("/api/foods", "POST", { name: "Too Long", barcode: "x".repeat(201), kcal_100g: 100, protein_100g: 1, carbs_100g: 1, fat_100g: 1, default_grams: 100 });
+    const foods: any[] = await (await call("/api/foods")).json();
+    expect(foods.find((f) => f.name === "Oat Milk").barcode).toBe("https://brand.my/products/oat-milk");
+    expect(foods.find((f) => f.name === "Bad Code").barcode).toBeNull();
+    expect(foods.find((f) => f.name === "Too Long").barcode).toBeNull();
   });
   it("keeps foods, weights, settings and exports them", async () => {
     await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal_100g: 284, protein_100g: 8, carbs_100g: 50, fat_100g: 4, default_grams: 60 });

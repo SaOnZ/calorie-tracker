@@ -16,7 +16,7 @@ The screenshots use made-up data.
 **Logging**
 - Photo of a meal, with an optional note such as "half portion"
 - Text description
-- Barcode, read from a photo or typed, looked up in Open Food Facts
+- Barcode or QR code (including GS1 packaging QR/DataMatrix), read from a photo or typed, looked up in Open Food Facts
 - Photo of a nutrition label for products that are not found
 - Saved foods, repeating a recent meal, or entry by hand
 - Every AI result is shown for checking before it is saved
@@ -51,7 +51,7 @@ Cloudflare Worker (serves the app and /api)
 |---|---|
 | App | React, TypeScript, Vite |
 | Server and database | Cloudflare Workers, D1 |
-| AI | Gemini `gemini-3.8-flash` (main), Groq `qwen/qwen3.8-27b` (backup), Workers AI `gemma-4-26b-a4b-it` (final backup) |
+| AI | Gemini `gemini-3.5-flash` → `gemini-3.5-flash-lite` (main), Groq `qwen/qwen3.8-27b` (backup), Workers AI `gemma-4-26b-a4b-it` (final backup) |
 | Barcodes | `zxing-wasm` on the phone, Open Food Facts for product data |
 | Tests | Vitest |
 

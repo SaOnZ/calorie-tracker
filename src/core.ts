@@ -31,6 +31,36 @@ export function parseAiItems(raw: string): AiItem[] {
   }));
 }
 
+export type ScannedCode = { key: string; gtin?: string };
+
+export const isFoodCode = (v: unknown): v is string =>
+  typeof v === "string" && v.trim().length > 0 && v.trim().length <= 200 && !/[\x00-\x1f\x7f]/.test(v.trim());
+
+const normGtin = (d: string) => (d.length === 14 && d.startsWith("0") ? d.slice(1) : d);
+
+export function parseScannedCode(raw: string): ScannedCode | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{3,14}$/.test(trimmed)) return { key: trimmed, gtin: trimmed };
+  const gs1Url =
+    trimmed.match(/\/01\/(\d{8,14})(?:\/|\?|$)/) ??
+    trimmed.match(/\/gtin\/(\d{8,14})(?:\/|\?|$)/i) ??
+    trimmed.match(/[?&]gtin=(\d{8,14})(?:&|$)/i);
+  if (gs1Url) {
+    const gtin = normGtin(gs1Url[1]);
+    return { key: gtin, gtin };
+  }
+  const gs1Str =
+    trimmed.match(/^\(01\)(\d{8,14})/) ??
+    trimmed.match(/^(?:\][A-Za-z]\d|\x1d)?01(\d{14})(?:$|\D)/);
+  if (gs1Str) {
+    const gtin = normGtin(gs1Str[1]);
+    return { key: gtin, gtin };
+  }
+  const cleaned = raw.replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 200);
+  return cleaned ? { key: cleaned } : null;
+}
+
 export function parseOffProduct(json: unknown): Food | null {
   const product = (json as any)?.product;
   const n = product?.nutriments;

@@ -55,44 +55,48 @@ export async function analyze(env: Env, image: string | undefined, text: string,
   const userText = text || (mode === "label" ? "Read this nutrition label." : "Estimate this meal.");
   const reasons: string[] = [];
 
-  if (env.GEMINI_API_KEY && env.GEMINI_MODEL) {
-    try {
-      const parts: object[] = [{ text: userText }];
-      if (image) {
-        const parsed = parseDataUrl(image);
-        if (!parsed) throw new Error("Invalid image data URL");
-        parts.push({ inlineData: parsed });
+  const geminiModels = (env.GEMINI_MODEL ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+  if (env.GEMINI_API_KEY && geminiModels.length > 0) {
+    const timeoutMs = geminiModels.length > 1 ? 18_000 : 25_000;
+    for (const model of geminiModels) {
+      try {
+        const parts: object[] = [{ text: userText }];
+        if (image) {
+          const parsed = parseDataUrl(image);
+          if (!parsed) throw new Error("Invalid image data URL");
+          parts.push({ inlineData: parsed });
+        }
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": env.GEMINI_API_KEY, "content-type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: prompt }] },
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 4096,
+              responseMimeType: "application/json",
+              responseSchema: RESPONSE_SCHEMA,
+              ...(env.GEMINI_THINKING ? { thinkingConfig: { thinkingLevel: env.GEMINI_THINKING } } : {}),
+            },
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+          console.error(`Gemini (${model}) said:`, (await res.text()).slice(0, 300));
+          throw new Error(`Gemini ${res.status}`);
+        }
+        const data: any = await res.json();
+        const raw = (data?.candidates?.[0]?.content?.parts ?? [])
+          .filter((p: any) => !p?.thought && typeof p?.text === "string")
+          .map((p: any) => p.text)
+          .join("");
+        return { items: parseAiItems(raw), provider: "gemini" };
+      } catch (error) {
+        const reason = String(error);
+        reasons.push(reason);
+        console.error(`Gemini AI failed (${model}):`, reason);
       }
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": env.GEMINI_API_KEY, "content-type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: prompt }] },
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
-            ...(env.GEMINI_THINKING ? { thinkingConfig: { thinkingLevel: env.GEMINI_THINKING } } : {}),
-          },
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (!res.ok) {
-        console.error("Gemini said:", (await res.text()).slice(0, 300));
-        throw new Error(`Gemini ${res.status}`);
-      }
-      const data: any = await res.json();
-      const raw = (data?.candidates?.[0]?.content?.parts ?? [])
-        .filter((p: any) => !p?.thought && typeof p?.text === "string")
-        .map((p: any) => p.text)
-        .join("");
-      return { items: parseAiItems(raw), provider: "gemini" };
-    } catch (error) {
-      const reason = String(error);
-      reasons.push(reason);
-      console.error("Gemini AI failed:", reason);
     }
   }
 

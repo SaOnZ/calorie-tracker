@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { isAmount, isFood, isNumber } from "../src/core.ts";
+import { isAmount, isFood, isFoodCode, isNumber } from "../src/core.ts";
 import { analyze } from "./ai.ts";
 import { loggedIn, login, logout } from "./auth.ts";
 
@@ -136,7 +136,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json(await rows(env, "SELECT * FROM foods ORDER BY name"));
     case "POST foods":
     case "PUT foods/:id": {
-      const barcode = typeof body.barcode === "string" && /^\d{3,14}$/.test(body.barcode) ? body.barcode : null;
+      const barcode = isFoodCode(body.barcode) ? body.barcode.trim() : null;
       if (!isFood(body) || !isNumber((body as any).default_grams, 3000)) return bad();
       const f: any = body;
       const values = [f.name, barcode, f.kcal_100g, f.protein_100g, f.carbs_100g, f.fat_100g, f.default_grams];
