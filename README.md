@@ -126,7 +126,7 @@ The backup AI (Workers AI) is off in local development.
 
 ## Limits
 
-- AI calorie estimates can be far off, mostly on portion size. Check the grams.
+- AI calorie estimates can be far off, mostly on portion size. Check the calories and macros.
 - Calculator results are estimates, not medical advice.
 - No offline use, and barcodes are read from a still photo, not live video.
 

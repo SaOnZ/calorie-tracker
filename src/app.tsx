@@ -10,13 +10,18 @@ import { Progress } from "./screens/Progress.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Today } from "./screens/Today.tsx";
 
-export type SavedFood = Food & { id: number; barcode: string | null; default_grams: number };
+export type SavedFood = Food & { id: number; barcode: string | null; grams: number };
 export type Weight = { local_date: string; kg: number };
 export type Data = { meals: Meal[]; foods: SavedFood[]; weights: Weight[]; goal_kg: number | null; targets: Target[]; profile: Profile | null };
-export type DraftItem = Item & { key: string; barcode?: string; kept?: boolean };
+export type NutritionBase = { grams: number; kcal: number; protein_g: number; carbs_g: number; fat_g: number };
+export type DraftItem = Item & { key: string; barcode?: string; kept?: boolean; base?: NutritionBase };
 export type Draft = Omit<Meal, "items"> & { items: DraftItem[]; aiProvider?: string; aiFallback?: boolean };
 
-export const draftItem = (item: Item & { barcode?: string }): DraftItem => ({ ...item, key: crypto.randomUUID() });
+export const draftItem = (item: Item & { barcode?: string }): DraftItem => ({
+  ...item,
+  key: crypto.randomUUID(),
+  base: item.grams > 0 ? { grams: item.grams, kcal: item.kcal, protein_g: item.protein_g, carbs_g: item.carbs_g, fat_g: item.fat_g } : undefined,
+});
 
 export function newDraft(): Draft {
   const now = new Date();

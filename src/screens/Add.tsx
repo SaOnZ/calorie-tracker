@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Data } from "../app.tsx";
 import { api, lookupBarcode } from "../api.ts";
 import { decodeBarcode } from "../barcode.ts";
-import { total, type AiItem, type Item, type Source } from "../core.ts";
+import { fromPer100g, total, type AiItem, type Item, type Source } from "../core.ts";
 import { shrinkPhoto } from "../photo.ts";
 
 type Mode = "menu" | "photo" | "text" | "barcode" | "notfound" | "saved" | "manual";
@@ -15,6 +15,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
   const [words, setWords] = useState(""); // kept so a failed photo or text request loses nothing
   const [code, setCode] = useState("");
   const [isQrOnly, setIsQrOnly] = useState(false);
+  const [manualUnit, setManualUnit] = useState<"overall" | "per100g">("overall");
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -46,8 +47,8 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     const product = saved ?? (gtin ? await lookupBarcode(gtin) : null);
     if (!alive.current) return;
     if (!product) { setCode(key); setIsQrOnly(!gtin); return go("notfound"); }
-    const { name, kcal_100g, protein_100g, carbs_100g, fat_100g } = product;
-    onItems([{ name, kcal_100g, protein_100g, carbs_100g, fat_100g, grams: saved?.default_grams ?? 100, source: "barcode", barcode: saved?.barcode ?? gtin ?? key }]);
+    const { name, kcal, protein_g, carbs_g, fat_g, grams } = product;
+    onItems([{ name, kcal, protein_g, carbs_g, fat_g, grams, source: "barcode", barcode: saved?.barcode ?? gtin ?? key }]);
   });
 
   if (busy) return <><button className="link" onClick={onBack}>‹ Cancel</button><div className="photo">⏳</div><p className="mute center" role="status">{busy}</p></>;
@@ -95,8 +96,9 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     const recent = data.meals.slice(0, 5);
     return <>{header("Saved")}
       {!data.foods.length && !recent.length && <p className="mute">Nothing yet. Tap “Save as food” on a meal item.</p>}
-      {data.foods.map((f) => <button key={f.id} className="card" onClick={() => onItems([{ ...f, grams: f.default_grams, source: "saved", barcode: f.barcode ?? undefined }])}>
-        <div className="row"><b>{f.name}</b><span>{total([{ ...f, grams: f.default_grams, source: "saved" }], "kcal")} kcal</span></div><div className="mute">{f.default_grams} g</div></button>)}
+      {data.foods.map((f) => <button key={f.id} className="card" onClick={() => onItems([{ name: f.name, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, grams: f.grams, source: "saved", barcode: f.barcode ?? undefined }])}>
+        <div className="row"><b>{f.name}</b><span>{Math.round(f.kcal)} kcal</span></div>
+        <div className="mute">{f.protein_g}g P · {f.carbs_g}g C · {f.fat_g}g F{f.grams > 0 ? ` · ${f.grams} g` : ""}</div></button>)}
       {recent.length > 0 && <h2>Repeat a recent meal</h2>}
       {recent.map((m) => <button key={m.id} className="card" onClick={() => onItems(m.items.map((i) => ({ ...i, source: "saved" })))}>
         <div className="row"><b>{m.type} · {m.local_date.slice(5)}</b><span>{total(m.items, "kcal")} kcal</span></div><div className="mute">{m.items.map((i) => i.name).join(", ")}</div></button>)}</>;
@@ -104,17 +106,31 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   if (mode === "manual")
     return <>{header("Manual")}
-      <form onSubmit={(e) => {
+      <div className="seg">
+        <button type="button" className={manualUnit === "overall" ? "on" : ""} onClick={() => setManualUnit("overall")}>Overall</button>
+        <button type="button" className={manualUnit === "per100g" ? "on" : ""} onClick={() => setManualUnit("per100g")}>Per 100 g</button>
+      </div>
+      <form key={manualUnit} onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
         const n = (key: string) => Number(form.get(key) || 0);
-        onItems([{ name: String(form.get("name")), grams: n("grams"), kcal_100g: n("kcal"), protein_100g: n("protein"), carbs_100g: n("carbs"), fat_100g: n("fat"), source: "manual", barcode: code || undefined }]);
+        const name = String(form.get("name"));
+        const entry = manualUnit === "per100g"
+          ? fromPer100g(n("grams"), { kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat") })
+          : { grams: n("grams"), kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat") };
+        onItems([{ name, ...entry, source: "manual", barcode: code || undefined }]);
       }}>
         <div className="card">
           <label>Name<input name="name" required maxLength={200} defaultValue={words.slice(0, 200)} /></label>
-          <label>Grams<input name="grams" type="number" inputMode="decimal" step="any" min="0" max="3000" required /></label>
-          <label>kcal per 100 g<input name="kcal" type="number" inputMode="decimal" step="any" min="0" max="900" required /></label>
-          <div className="row">{["protein", "carbs", "fat"].map((k) => <label key={k}>{k} /100 g<input name={k} type="number" inputMode="decimal" step="any" min="0" max="100" /></label>)}</div>
+          {manualUnit === "overall" ? <>
+            <label>Calories (kcal)<input name="kcal" type="number" inputMode="decimal" step="any" min="0" max="5000" required /></label>
+            <div className="row">{["protein", "carbs", "fat"].map((k) => <label key={k}>{k} (g)<input name={k} type="number" inputMode="decimal" step="any" min="0" max="500" /></label>)}</div>
+            <label>Grams (optional)<input name="grams" type="number" inputMode="decimal" step="any" min="0" max="5000" /></label>
+          </> : <>
+            <label>Grams eaten<input name="grams" type="number" inputMode="decimal" step="any" min="0" max="5000" required /></label>
+            <label>kcal per 100 g<input name="kcal" type="number" inputMode="decimal" step="any" min="0" max="900" required /></label>
+            <div className="row">{["protein", "carbs", "fat"].map((k) => <label key={k}>{k} /100 g<input name={k} type="number" inputMode="decimal" step="any" min="0" max="100" /></label>)}</div>
+          </>}
         </div>
         <button className="btn">Add to meal</button>
       </form></>;

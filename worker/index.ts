@@ -60,18 +60,32 @@ const rows = async (env: Env, sql: string) => (await env.DB.prepare(sql).all<any
 
 // The database builds each meal as JSON, so the Worker only joins strings (free plan: 10 ms CPU).
 const MEALS = `SELECT json_object('id', m.id, 'local_date', m.local_date, 'eaten_at', m.eaten_at, 'type', m.type, 'items',
-  json((SELECT json_group_array(json_object('name', name, 'grams', grams, 'kcal_100g', kcal_100g, 'protein_100g', protein_100g, 'carbs_100g', carbs_100g, 'fat_100g', fat_100g, 'source', source))
+  json((SELECT json_group_array(json_object(
+    'name', name, 'grams', grams,
+    'kcal', COALESCE(kcal, ROUND(kcal_100g * grams / 100.0, 1)),
+    'protein_g', COALESCE(protein_g, ROUND(protein_100g * grams / 100.0, 1)),
+    'carbs_g', COALESCE(carbs_g, ROUND(carbs_100g * grams / 100.0, 1)),
+    'fat_g', COALESCE(fat_g, ROUND(fat_100g * grams / 100.0, 1)),
+    'source', source))
    FROM (SELECT * FROM items WHERE meal_id = m.id ORDER BY id)))) AS meal
   FROM meals m ORDER BY m.local_date DESC, m.eaten_at`;
 const meals = async (env: Env) => `[${(await rows(env, MEALS)).map((r) => r.meal).join(",")}]`;
+
+const FOODS_SQL = `SELECT id, name, barcode,
+  COALESCE(kcal, ROUND(kcal_100g * default_grams / 100.0, 1)) AS kcal,
+  COALESCE(protein_g, ROUND(protein_100g * default_grams / 100.0, 1)) AS protein_g,
+  COALESCE(carbs_g, ROUND(carbs_100g * default_grams / 100.0, 1)) AS carbs_g,
+  COALESCE(fat_g, ROUND(fat_100g * default_grams / 100.0, 1)) AS fat_g,
+  default_grams AS grams
+  FROM foods ORDER BY name`;
 
 async function saveMeal(env: Env, m: any) {
   await env.DB.batch([
     env.DB.prepare("INSERT OR REPLACE INTO meals (id, local_date, eaten_at, type) VALUES (?, ?, ?, ?)").bind(m.id, m.local_date, m.eaten_at, m.type),
     env.DB.prepare("DELETE FROM items WHERE meal_id = ?").bind(m.id),
     ...m.items.map((i: any) =>
-      env.DB.prepare("INSERT INTO items (meal_id, name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(m.id, i.name, i.grams, i.kcal_100g, i.protein_100g, i.carbs_100g, i.fat_100g, i.source)),
+      env.DB.prepare("INSERT INTO items (meal_id, name, grams, kcal_100g, protein_100g, carbs_100g, fat_100g, kcal, protein_g, carbs_g, fat_g, source) VALUES (?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?)")
+        .bind(m.id, i.name, i.grams, i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.source)),
   ]);
 }
 
@@ -133,15 +147,16 @@ async function route(request: Request, env: Env): Promise<Response> {
       await env.DB.batch([env.DB.prepare("DELETE FROM items WHERE meal_id = ?").bind(id), env.DB.prepare("DELETE FROM meals WHERE id = ?").bind(id)]);
       return json({ ok: true });
     case "GET foods":
-      return json(await rows(env, "SELECT * FROM foods ORDER BY name"));
+      return json(await rows(env, FOODS_SQL));
     case "POST foods":
     case "PUT foods/:id": {
       const barcode = isFoodCode(body.barcode) ? body.barcode.trim() : null;
-      if (!isFood(body) || !isNumber((body as any).default_grams, 3000)) return bad();
+      const grams = body.grams === undefined ? 0 : body.grams;
+      if (!isFood(body) || !isNumber(grams, 5000)) return bad();
       const f: any = body;
-      const values = [f.name, barcode, f.kcal_100g, f.protein_100g, f.carbs_100g, f.fat_100g, f.default_grams];
-      if (id) await env.DB.prepare("UPDATE foods SET name=?, barcode=?, kcal_100g=?, protein_100g=?, carbs_100g=?, fat_100g=?, default_grams=? WHERE id=?").bind(...values, Number(id)).run();
-      else await env.DB.prepare("INSERT OR REPLACE INTO foods (name, barcode, kcal_100g, protein_100g, carbs_100g, fat_100g, default_grams) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(...values).run();
+      const values = [f.name, barcode, grams, f.kcal, f.protein_g, f.carbs_g, f.fat_g];
+      if (id) await env.DB.prepare("UPDATE foods SET name=?, barcode=?, kcal_100g=0, protein_100g=0, carbs_100g=0, fat_100g=0, default_grams=?, kcal=?, protein_g=?, carbs_g=?, fat_g=? WHERE id=?").bind(...values, Number(id)).run();
+      else await env.DB.prepare("INSERT OR REPLACE INTO foods (name, barcode, kcal_100g, protein_100g, carbs_100g, fat_100g, default_grams, kcal, protein_g, carbs_g, fat_g) VALUES (?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?)").bind(...values).run();
       return json({ ok: true });
     }
     case "DELETE foods/:id":
@@ -171,7 +186,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json(await settings(env));
     }
     case "GET export":
-      const rest = JSON.stringify({ foods: await rows(env, "SELECT * FROM foods"), weights: await rows(env, "SELECT * FROM weights"), settings: await settings(env) });
+      const rest = JSON.stringify({ foods: await rows(env, FOODS_SQL), weights: await rows(env, "SELECT * FROM weights"), settings: await settings(env) });
       return send(`{"meals":${await meals(env)},${rest.slice(1)}`);
   }
   return json({ error: "Not found" }, 404);

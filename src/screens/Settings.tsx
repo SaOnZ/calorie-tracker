@@ -24,7 +24,16 @@ export function Settings({ data, reload, onLogout }: { data: Data; reload: () =>
 
   const saveFood = (food: SavedFood, form: FormData) =>
     run(async () => {
-      await api(`foods/${food.id}`, "PUT", { ...food, name: form.get("name"), kcal_100g: Number(form.get("kcal")), default_grams: Number(form.get("grams")) });
+      const n = (key: string) => Number(form.get(key) || 0);
+      await api(`foods/${food.id}`, "PUT", {
+        ...food,
+        name: form.get("name"),
+        kcal: n("kcal"),
+        protein_g: n("protein"),
+        carbs_g: n("carbs"),
+        fat_g: n("fat"),
+        grams: n("grams"),
+      });
       setEditing(0);
     }, "Food updated");
 
@@ -37,8 +46,13 @@ export function Settings({ data, reload, onLogout }: { data: Data; reload: () =>
     {data.foods.map((f) => editing === f.id
       ? <form key={f.id} className="card" onSubmit={(e) => { e.preventDefault(); void saveFood(f, new FormData(e.currentTarget)); }}>
           <label>Name<input name="name" required maxLength={200} defaultValue={f.name} /></label>
-          <label>kcal per 100 g<input name="kcal" type="number" step="any" min="0" max="900" required defaultValue={f.kcal_100g} /></label>
-          <label>Usual grams<input name="grams" type="number" step="any" min="0" max="3000" required defaultValue={f.default_grams} /></label>
+          <label>Calories (kcal)<input name="kcal" type="number" step="any" min="0" max="5000" required defaultValue={f.kcal} /></label>
+          <div className="row">
+            <label>protein (g)<input name="protein" type="number" step="any" min="0" max="500" defaultValue={f.protein_g} /></label>
+            <label>carbs (g)<input name="carbs" type="number" step="any" min="0" max="500" defaultValue={f.carbs_g} /></label>
+            <label>fat (g)<input name="fat" type="number" step="any" min="0" max="500" defaultValue={f.fat_g} /></label>
+          </div>
+          <label>Serving grams (optional)<input name="grams" type="number" step="any" min="0" max="5000" defaultValue={f.grams || ""} /></label>
           <button className="btn">Save food</button>
         </form>
       : <div key={f.id} className="card row"><span>{f.name}</span><span>
