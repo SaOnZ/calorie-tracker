@@ -8,7 +8,9 @@ const label = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(
 export function History({ data, reload, onOpen }: { data: Data; reload: () => Promise<void>; onOpen: (meal: Meal) => void }) {
   const [open, setOpen] = useState("");
   const [error, setError] = useState("");
-  const days = [...Map.groupBy(data.meals, (m) => m.local_date)];
+  const byDate: Record<string, Meal[]> = {};
+  for (const meal of data.meals) (byDate[meal.local_date] ??= []).push(meal);
+  const days = Object.entries(byDate);
 
   async function remove(meal: Meal) {
     if (!confirm(`Delete this ${meal.type.toLowerCase()}?`)) return;

@@ -70,6 +70,10 @@ describe("data", () => {
     expect(await (await call("/api/meals")).json()).toEqual([]);
   });
   it("rejects an invalid item", async () => expect((await call("/api/meals", "POST", { ...meal, items: [{ ...meal.items[0], grams: -5 }] })).status).toBe(400));
+  it("clears the goal weight", async () => {
+    await call("/api/settings", "PUT", { goal_kg: 72 });
+    expect(await (await call("/api/settings", "PUT", { goal_kg: null })).json()).toMatchObject({ goal_kg: null });
+  });
   it("keeps foods, weights, settings and exports them", async () => {
     await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal_100g: 284, protein_100g: 8, carbs_100g: 50, fat_100g: 4, default_grams: 60 });
     await call("/api/weights", "POST", { local_date: "2026-12-24", kg: 78.2 });

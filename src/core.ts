@@ -4,7 +4,7 @@ export type Item = Food & { grams: number; source: Source };
 export type AiItem = Food & { grams: number };
 
 export const total = (items: Item[], key: "kcal" | "protein" | "carbs" | "fat") =>
-  Math.round(items.reduce((sum, i) => sum + (i[`${key}_100g`] * i.grams) / 100, 0));
+  Math.round(items.reduce((sum, i) => sum + ((i[`${key}_100g`] * i.grams) / 100 || 0), 0));
 
 export const isNumber = (v: unknown, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
 

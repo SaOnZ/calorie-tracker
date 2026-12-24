@@ -31,6 +31,7 @@ const isMeal = (m: any) =>
 
 const rows = async (env: Env, sql: string) => (await env.DB.prepare(sql).all<any>()).results;
 
+// shortcut: returns all history, load recent days only once there are about a thousand meals (Workers free allows 10 ms CPU).
 async function meals(env: Env) {
   const [list, items] = await Promise.all([rows(env, "SELECT * FROM meals ORDER BY local_date DESC, eaten_at"), rows(env, "SELECT * FROM items ORDER BY id")]);
   const byMeal = Map.groupBy(items, (i: any) => i.meal_id);
@@ -118,6 +119,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     case "GET settings":
       return json(await settings(env));
     case "PUT settings":
+      if (body.goal_kg === null) await env.DB.prepare("DELETE FROM settings WHERE key = 'goal_kg'").run();
       if (isNumber(body.goal_kg, 400)) await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('goal_kg', ?)").bind(body.goal_kg).run();
       if (isNumber(body.target_kcal, 10000) && body.target_kcal > 0 && isDate(body.from_date))
         await env.DB.prepare("INSERT OR REPLACE INTO targets (from_date, kcal) VALUES (?, ?)").bind(body.from_date, Math.round(body.target_kcal)).run();

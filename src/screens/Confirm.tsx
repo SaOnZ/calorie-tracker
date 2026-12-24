@@ -3,6 +3,9 @@ import type { Data, Draft, DraftItem } from "../app.tsx";
 import { api } from "../api.ts";
 import { isAmount, total, type Meal } from "../core.ts";
 
+// An emptied field is not zero.
+const number = (value: string) => (value === "" ? NaN : Number(value));
+
 type Props = { draft: Draft; data: Data; onChange: (draft: Draft) => void; onAdd: () => void; onDiscard: () => void; onSaved: () => Promise<void>; onFoods: () => Promise<void> };
 
 const food = (i: DraftItem) => ({ name: i.name, barcode: i.barcode ?? null, kcal_100g: i.kcal_100g, protein_100g: i.protein_100g, carbs_100g: i.carbs_100g, fat_100g: i.fat_100g, default_grams: i.grams });
@@ -11,7 +14,6 @@ const NUMBERS = [["kcal_100g", "kcal", 900], ["protein_100g", "protein", 100], [
 export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFoods }: Props) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [kept, setKept] = useState<string[]>([]);
   const edit = (key: string, patch: Partial<DraftItem>) => onChange({ ...draft, items: draft.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) });
   const valid = draft.items.length > 0 && draft.items.every(isAmount);
 
@@ -19,9 +21,10 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     setSending(true);
     setError("");
     try {
-      await api("meals", "POST", { ...draft, items: draft.items.map(({ key, barcode, ...item }) => item) });
+      await api("meals", "POST", { ...draft, items: draft.items.map(({ key, barcode, kept, ...item }) => item) });
       // Remember barcode products so the next scan finds them.
-      for (const item of draft.items) if (item.barcode && !data.foods.some((f) => f.barcode === item.barcode)) await api("foods", "POST", food(item));
+      // The meal is already saved, so a failure here must not report otherwise.
+      for (const item of draft.items) if (item.barcode && !data.foods.some((f) => f.barcode === item.barcode)) await api("foods", "POST", food(item)).catch(console.error);
       await onSaved();
     } catch (e) {
       setError(`Not saved. ${(e as Error).message}`);
@@ -29,7 +32,7 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     }
   }
 
-  return <>
+  return <fieldset disabled={sending}>
     <button className="link" onClick={() => confirm("Discard this meal's changes?") && onDiscard()}>‹ Discard</button>
     <h1>Check meal</h1>
     <div className="card">
@@ -45,17 +48,18 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     {draft.items.map((i) => <div className="card" key={i.key}>
       <div className="row">
         <input aria-label="Food name" value={i.name} maxLength={200} onChange={(e) => edit(i.key, { name: e.target.value })} />
-        <input className="grams" aria-label="Grams" type="number" inputMode="decimal" step="any" min="0" max="3000" defaultValue={i.grams} onChange={(e) => edit(i.key, { grams: Number(e.target.value) })} />g
+        <input className="grams" aria-label="Grams" type="number" inputMode="decimal" step="any" min="0" max="3000" required defaultValue={Number.isFinite(i.grams) ? i.grams : ""} onChange={(e) => edit(i.key, { grams: number(e.target.value) })} />g
       </div>
       <div className="row mute"><span>{i.source} · {i.kcal_100g} kcal/100 g</span><b>{total([i], "kcal")} kcal</b></div>
       <details><summary className="mute">Edit values per 100 g</summary><div className="row">
-        {NUMBERS.map(([field, label, max]) => <label key={field}>{label}<input type="number" inputMode="decimal" step="any" min="0" max={max} defaultValue={i[field]} onChange={(e) => edit(i.key, { [field]: Number(e.target.value) })} /></label>)}
+        {NUMBERS.map(([field, label, max]) => <label key={field}>{label}<input type="number" inputMode="decimal" step="any" min="0" max={max} required defaultValue={Number.isFinite(i[field]) ? i[field] : ""} onChange={(e) => edit(i.key, { [field]: number(e.target.value) })} /></label>)}
       </div></details>
       <div className="row">
-        <button className="link" disabled={kept.includes(i.key)} onClick={async () => {
-          try { await api("foods", "POST", food(i)); setKept((k) => [...k, i.key]); await onFoods(); }
-          catch (e) { setError((e as Error).message); }
-        }}>{kept.includes(i.key) ? "★ Saved" : "☆ Save as food"}</button>
+        <button className="link" disabled={i.kept || !isAmount(i)} onClick={async () => {
+          edit(i.key, { kept: true });
+          try { await api("foods", "POST", food(i)); await onFoods(); }
+          catch (e) { edit(i.key, { kept: false }); setError((e as Error).message); }
+        }}>{i.kept ? "★ Saved" : "☆ Save as food"}</button>
         <button className="link" onClick={() => onChange({ ...draft, items: draft.items.filter((x) => x.key !== i.key) })}>Remove</button>
       </div>
     </div>)}
@@ -64,5 +68,5 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     {error && <p role="alert" className="error">{error}</p>}
     {draft.items.length > 0 && !valid && <p role="alert" className="error">Check the highlighted values. Each item needs a name and sensible numbers.</p>}
     <button className="btn" disabled={!valid || sending} onClick={save}>{sending ? "Saving…" : "Save meal"}</button>
-  </>;
+  </fieldset>;
 }

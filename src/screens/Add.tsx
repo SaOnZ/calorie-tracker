@@ -30,7 +30,8 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   async function analyze(source: Source, input: { image?: string; text?: string }, barcode?: string) {
     const { items } = await api<{ items: AiItem[] }>("analyze", "POST", input);
-    if (alive.current) onItems(items.map((i) => ({ ...i, source, barcode })));
+    // A nutrition label describes one product.
+    if (alive.current) onItems((barcode ? items.slice(0, 1) : items).map((i) => ({ ...i, source, barcode })));
   }
 
   const withFile = (work: (file: File) => Promise<void>) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -80,7 +81,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   if (mode === "notfound")
     return <>{header("Not found")}<div className="card">{code} is not in the database. Add it once and the next scan will find it.</div>
-      {picker("📷 Photograph nutrition label", async (file) => analyze("barcode", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code))}
+      {picker("📷 Photograph nutrition label", async (file) => analyze("photo", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code))}
       <button className="btn alt" onClick={() => go("manual")}>Type values</button></>;
 
   if (mode === "saved") {

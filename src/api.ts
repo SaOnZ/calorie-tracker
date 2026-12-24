@@ -7,6 +7,7 @@ export class ApiError extends Error {
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const res = await fetch(`/api/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   const data: any = await res.json().catch(() => null);
+  if (res.status === 401) window.dispatchEvent(new Event("logged-out"));
   if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
   return data as T;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api.ts";
 import { localDate, mealType, type Food, type Item, type Meal, type Target } from "./core.ts";
 import { AddFlow } from "./screens/Add.tsx";
@@ -12,7 +12,7 @@ import { Today } from "./screens/Today.tsx";
 export type SavedFood = Food & { id: number; barcode: string | null; default_grams: number };
 export type Weight = { local_date: string; kg: number };
 export type Data = { meals: Meal[]; foods: SavedFood[]; weights: Weight[]; goal_kg: number | null; targets: Target[] };
-export type DraftItem = Item & { key: string; barcode?: string };
+export type DraftItem = Item & { key: string; barcode?: string; kept?: boolean };
 export type Draft = Omit<Meal, "items"> & { items: DraftItem[] };
 
 export const draftItem = (item: Item & { barcode?: string }): DraftItem => ({ ...item, key: crypto.randomUUID() });
@@ -45,11 +45,15 @@ export function App() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [adding, setAdding] = useState(false);
 
+  const latest = useRef(0);
+
   async function load() {
+    const request = ++latest.current;
     try {
       const [meals, foods, weights, settings] = await Promise.all([
         api<Meal[]>("meals"), api<SavedFood[]>("foods"), api<Weight[]>("weights"), api<{ goal_kg: number | null; targets: Target[] }>("settings"),
       ]);
+      if (request !== latest.current) return; // a newer load is on its way
       setData({ meals, foods, weights, ...settings });
       setNeedsLogin(false);
       setError("");
@@ -58,7 +62,15 @@ export function App() {
       else setError(`Could not load your data. ${(e as Error).message}`);
     }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    // A home-screen app can sleep overnight, so refresh when it comes back.
+    const resume = () => { if (document.visibilityState === "visible") void load(); };
+    const loggedOut = () => setNeedsLogin(true);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("logged-out", loggedOut);
+    return () => { document.removeEventListener("visibilitychange", resume); window.removeEventListener("logged-out", loggedOut); };
+  }, []);
 
   if (needsLogin) return <main><Login onDone={load} /></main>;
   if (!data) return <main>{error ? <><p role="alert" className="error">{error}</p><button className="btn" onClick={load}>Try again</button></> : <p className="mute">Loading…</p>}</main>;

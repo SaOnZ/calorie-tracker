@@ -5,6 +5,7 @@ const item = (o: Partial<Item> = {}) => ({ name: "Rice", grams: 200, kcal_100g: 
 const ai = (o: object) => JSON.stringify({ items: [{ ...item(), ...o }] });
 
 describe("core", () => {
+  it("ignores an empty field in totals", () => expect(total([item(), item({ grams: NaN })], "kcal")).toBe(260));
   it("totals per 100 g values", () => expect(total([item()], "kcal")).toBe(260));
   it("accepts a valid AI reply, with or without a code fence", () => {
     expect(parseAiItems(ai({}))[0].name).toBe("Rice");
