@@ -8,6 +8,7 @@ const number = (value: string) => (value === "" ? NaN : Number(value));
 
 type Props = { draft: Draft; data: Data; onChange: React.Dispatch<React.SetStateAction<Draft | null>>; onAdd: () => void; onDiscard: () => void; onSaved: () => Promise<void>; onFoods: () => Promise<void> };
 
+const PROVIDER_NAMES: Record<string, string> = { gemini: "Gemini", groq: "Groq", "workers-ai": "Workers AI" };
 const food = (i: DraftItem) => ({ name: i.name, barcode: i.barcode ?? null, kcal_100g: i.kcal_100g, protein_100g: i.protein_100g, carbs_100g: i.carbs_100g, fat_100g: i.fat_100g, default_grams: i.grams });
 const NUMBERS = [["kcal_100g", "kcal", 900], ["protein_100g", "protein", 100], ["carbs_100g", "carbs", 100], ["fat_100g", "fat", 100]] as const;
 
@@ -23,7 +24,7 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
     setSending(true);
     setError("");
     try {
-      await api("meals", "POST", { ...draft, items: draft.items.map(({ key, barcode, kept, ...item }) => item) });
+      await api("meals", "POST", { id: draft.id, local_date: draft.local_date, eaten_at: draft.eaten_at, type: draft.type, items: draft.items.map(({ key, barcode, kept, ...item }) => item) });
       // Remember barcode products so the next scan finds them.
       // The meal is already saved, so a failure here must not report otherwise.
       for (const item of draft.items) if (item.barcode && !data.foods.some((f) => f.barcode === item.barcode)) await api("foods", "POST", food(item)).catch(console.error);
@@ -46,7 +47,13 @@ export function Confirm({ draft, data, onChange, onAdd, onDiscard, onSaved, onFo
       </div>
       <label>Date<input type="date" value={draft.local_date} onChange={(e) => e.target.value && change(() => ({ local_date: e.target.value }))} /></label>
     </div>
-    {draft.items.some((i) => i.source === "photo" || i.source === "text") && <p className="mute">AI estimates. Check the grams before saving.</p>}
+    {draft.items.some((i) => i.source === "photo" || i.source === "text") && (
+      <p className="mute">
+        {draft.aiProvider
+          ? `Estimated by ${PROVIDER_NAMES[draft.aiProvider] ?? draft.aiProvider}${draft.aiFallback ? " (backup)" : ""}. Check the grams before saving.`
+          : "AI estimates. Check the grams before saving."}
+      </p>
+    )}
     {draft.items.map((i) => <div className="card" key={i.key}>
       <div className="row">
         <input aria-label="Food name" value={i.name} maxLength={200} onChange={(e) => edit(i.key, { name: e.target.value })} />

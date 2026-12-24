@@ -6,7 +6,7 @@ import { total, type AiItem, type Item, type Source } from "../core.ts";
 import { shrinkPhoto } from "../photo.ts";
 
 type Mode = "menu" | "photo" | "text" | "barcode" | "notfound" | "saved" | "manual";
-type Props = { data: Data; onItems: (items: (Item & { barcode?: string })[]) => void; onBack: () => void };
+type Props = { data: Data; onItems: (items: (Item & { barcode?: string })[], meta?: { provider?: string; fallback?: boolean }) => void; onBack: () => void };
 
 export function AddFlow({ data, onItems, onBack }: Props) {
   const [mode, setMode] = useState<Mode>("menu");
@@ -14,6 +14,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
   const [error, setError] = useState("");
   const [words, setWords] = useState(""); // kept so a failed photo or text request loses nothing
   const [code, setCode] = useState("");
+  const [isQrOnly, setIsQrOnly] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -28,10 +29,10 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     finally { if (alive.current) setBusy(""); }
   }
 
-  async function analyze(source: Source, input: { image?: string; text?: string }, barcode?: string) {
-    const { items } = await api<{ items: AiItem[] }>("analyze", "POST", input);
+  async function analyze(source: Source, input: { image?: string; text?: string }, barcode?: string, mode: "meal" | "label" = "meal") {
+    const { items, provider, fallback_reason } = await api<{ items: AiItem[]; provider?: string; fallback_reason?: string }>("analyze", "POST", { ...input, mode });
     // A nutrition label describes one product.
-    if (alive.current) onItems((barcode ? items.slice(0, 1) : items).map((i) => ({ ...i, source, barcode })));
+    if (alive.current) onItems((barcode ? items.slice(0, 1) : items).map((i) => ({ ...i, source, barcode })), { provider, fallback: Boolean(fallback_reason) });
   }
 
   const withFile = (work: (file: File) => Promise<void>) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -40,13 +41,13 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     if (file) void run("Working…", () => work(file));
   };
 
-  const find = (digits: string) => run("Looking up…", async () => {
-    const saved = data.foods.find((f) => f.barcode === digits);
-    const product = saved ?? (await lookupBarcode(digits));
+  const find = (key: string, gtin?: string) => run("Looking up…", async () => {
+    const saved = data.foods.find((f) => f.barcode === key || (gtin && f.barcode === gtin));
+    const product = saved ?? (gtin ? await lookupBarcode(gtin) : null);
     if (!alive.current) return;
-    if (!product) { setCode(digits); return go("notfound"); }
+    if (!product) { setCode(key); setIsQrOnly(!gtin); return go("notfound"); }
     const { name, kcal_100g, protein_100g, carbs_100g, fat_100g } = product;
-    onItems([{ name, kcal_100g, protein_100g, carbs_100g, fat_100g, grams: saved?.default_grams ?? 100, source: "barcode", barcode: digits }]);
+    onItems([{ name, kcal_100g, protein_100g, carbs_100g, fat_100g, grams: saved?.default_grams ?? 100, source: "barcode", barcode: saved?.barcode ?? gtin ?? key }]);
   });
 
   if (busy) return <><button className="link" onClick={onBack}>‹ Cancel</button><div className="photo">⏳</div><p className="mute center" role="status">{busy}</p></>;
@@ -67,22 +68,28 @@ export function AddFlow({ data, onItems, onBack }: Props) {
       {error && <button className="btn alt" onClick={() => go("manual")}>Enter by hand</button>}</>;
 
   if (mode === "barcode")
-    return <>{header("Barcode")}<div className="photo">▮▯▮▮▯▮</div>
-      {picker("📷 Photograph barcode", async (file) => {
-        const digits = await decodeBarcode(file);
-        if (!digits) throw new Error("No barcode found. Move closer, or type the digits.");
-        await find(digits);
+    return <>{header("Barcode or QR")}<div className="photo">▮▯▮▮▯▮</div>
+      {picker("📷 Photograph barcode or QR", async (file) => {
+        const scanned = await decodeBarcode(file);
+        if (!scanned) throw new Error("No barcode or QR code found. Move closer, or type the digits.");
+        await find(scanned.key, scanned.gtin);
       })}
-      <form onSubmit={(e) => { e.preventDefault(); void find(code.trim()); }}>
-        <label>Or type the digits<input inputMode="numeric" pattern="\d{3,14}" required value={code} onChange={(e) => setCode(e.target.value)} /></label>
+      <form onSubmit={(e) => { e.preventDefault(); const digits = code.trim(); void find(digits, digits); }}>
+        <label>Or type the barcode digits<input inputMode="numeric" pattern="\d{3,14}" required value={code} onChange={(e) => setCode(e.target.value)} /></label>
         <button className="btn alt">Look up</button>
       </form>
-      <p className="mute">Barcode data from <a href="https://openfoodfacts.org">Open Food Facts</a>.</p></>;
+      <p className="mute">Barcode data from <a href="https://openfoodfacts.org">Open Food Facts</a>. Supports GS1 and packaging QR codes.</p></>;
 
-  if (mode === "notfound")
-    return <>{header("Not found")}<div className="card">{code} is not in the database. Add it once and the next scan will find it.</div>
-      {picker("📷 Photograph nutrition label", async (file) => analyze("photo", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code))}
+  if (mode === "notfound") {
+    const shownCode = code.length > 80 ? `${code.slice(0, 80)}…` : code;
+    return <>{header("Not found")}<div className="card">
+        {isQrOnly
+          ? <>This QR code has no product barcode. Add the food once from its nutrition label or by hand, and the next scan of this QR code will find it.<div className="mute" style={{ overflowWrap: "anywhere", marginTop: 6 }}>{shownCode}</div></>
+          : <>{shownCode} is not in the database. Add it once and the next scan will find it.</>}
+      </div>
+      {picker("📷 Photograph nutrition label", async (file) => analyze("photo", { image: await shrinkPhoto(file, 1600), text: "Read this nutrition label." }, code, "label"))}
       <button className="btn alt" onClick={() => go("manual")}>Type values</button></>;
+  }
 
   if (mode === "saved") {
     const recent = data.meals.slice(0, 5);
@@ -113,7 +120,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
       </form></>;
 
   return <>{header("Add food")}<div className="grid">
-    {([["📷", "Photo", "photo"], ["💬", "Text", "text"], ["▮▯▮", "Barcode", "barcode"], ["⭐", "Saved", "saved"], ["✏️", "Manual", "manual"]] as const).map(([icon, label, next]) =>
-      <button key={next} className="card tile" onClick={() => { setCode(""); go(next); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
+    {([["📷", "Photo", "photo"], ["💬", "Text", "text"], ["▮▯▮", "Barcode / QR", "barcode"], ["⭐", "Saved", "saved"], ["✏️", "Manual", "manual"]] as const).map(([icon, label, next]) =>
+      <button key={next} className="card tile" onClick={() => { setCode(""); setIsQrOnly(false); go(next); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
   </div></>;
 }

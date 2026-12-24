@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { isAmount, isFood, isNumber } from "../src/core.ts";
+import { isAmount, isFood, isFoodCode, isNumber } from "../src/core.ts";
 import { analyze } from "./ai.ts";
 import { loggedIn, login, logout } from "./auth.ts";
 
@@ -7,8 +7,11 @@ export type Env = {
   DB: D1Database;
   AI: { run(model: string, input: unknown): Promise<unknown> };
   APP_TOKEN: string;
-  GROQ_API_KEY: string;
-  GROQ_MODEL: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  GEMINI_THINKING?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
   FALLBACK_MODEL: string;
 };
 
@@ -109,8 +112,9 @@ async function route(request: Request, env: Env): Promise<Response> {
     case "POST analyze": {
       const image = typeof body.image === "string" && body.image.startsWith("data:image/") ? body.image : undefined;
       const text = typeof body.text === "string" ? body.text.trim().slice(0, 1000) : "";
+      const mode = body.mode === "label" ? "label" : "meal";
       if (!image && !text) return bad("Send a photo or a description");
-      try { return json(await analyze(env, image, text)); }
+      try { return json(await analyze(env, image, text, mode)); }
       catch (error) {
         console.error("Fallback AI failed:", String(error));
         return json({ error: "AI is unavailable. Enter the food by hand." }, 502);
@@ -132,7 +136,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json(await rows(env, "SELECT * FROM foods ORDER BY name"));
     case "POST foods":
     case "PUT foods/:id": {
-      const barcode = typeof body.barcode === "string" && /^\d{3,14}$/.test(body.barcode) ? body.barcode : null;
+      const barcode = isFoodCode(body.barcode) ? body.barcode.trim() : null;
       if (!isFood(body) || !isNumber((body as any).default_grams, 3000)) return bad();
       const f: any = body;
       const values = [f.name, barcode, f.kcal_100g, f.protein_100g, f.carbs_100g, f.fat_100g, f.default_grams];

@@ -6,5 +6,9 @@
   "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "calorie-tracker", "database_id": "e6b9eada-7a3f-41a4-ae5c-b6848c337ff8" }],
   "ai": { "binding": "AI" },
-  "vars": { "GROQ_MODEL": "qwen/qwen3.8-27b", "FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it" }
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.5-flash,gemini-3.5-flash-lite",
+    "GROQ_MODEL": "qwen/qwen3.8-27b",
+    "FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+  }
 }
