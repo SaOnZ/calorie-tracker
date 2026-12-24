@@ -111,7 +111,6 @@ The backup AI (Workers AI) is off in local development.
 | `migrations/` | Database schema |
 | `test/` | Tests |
 | `docs/` | Design, plan, [nutrition sources](docs/nutrition.md) |
-| `mockup.html` | The original clickable mockup |
 
 ## Security and privacy
 
