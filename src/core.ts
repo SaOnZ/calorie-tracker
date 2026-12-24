@@ -44,3 +44,11 @@ export function streak(dates: string[], today: string): number {
   for (; logged.has(localDate(day)); day.setDate(day.getDate() - 1)) count++;
   return count;
 }
+
+export type Meal = { id: string; local_date: string; eaten_at: string; type: "Breakfast" | "Lunch" | "Dinner" | "Snack"; items: Item[] };
+export type Target = { from_date: string; kcal: number };
+
+// The target that applied on a day; days before the first target use the first one.
+export const targetFor = (targets: Target[], date: string) => (targets.findLast((t) => t.from_date <= date) ?? targets[0])?.kcal ?? 2000;
+
+export const mealType = (hour: number): Meal["type"] => (hour < 11 ? "Breakfast" : hour < 16 ? "Lunch" : hour < 22 ? "Dinner" : "Snack");

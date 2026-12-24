@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localDate, parseAiItems, parseOffProduct, streak, total, type Item } from "../src/core.ts";
+import { localDate, parseAiItems, parseOffProduct, streak, targetFor, total, type Item } from "../src/core.ts";
 
 const item = (o: Partial<Item> = {}) => ({ name: "Rice", grams: 200, kcal_100g: 130, protein_100g: 3, carbs_100g: 28, fat_100g: 0, source: "manual" as const, ...o });
 const ai = (o: object) => JSON.stringify({ items: [{ ...item(), ...o }] });
@@ -21,5 +21,10 @@ describe("core", () => {
     expect(streak(["2026-12-22", "2026-12-23"], "2026-12-24")).toBe(2);
     expect(streak(["2026-12-23", "2026-12-24", "2026-12-24"], "2026-12-24")).toBe(2);
     expect(streak(["2026-12-21"], "2026-12-24")).toBe(0);
+  });
+  it("uses the target that applied on that day", () => {
+    const targets = [{ from_date: "2026-12-10", kcal: 2100 }, { from_date: "2026-12-20", kcal: 1900 }];
+    expect(["2026-12-01", "2026-12-19", "2026-12-20"].map((d) => targetFor(targets, d))).toEqual([2100, 2100, 1900]);
+    expect(targetFor([], "2026-12-20")).toBe(2000);
   });
 });

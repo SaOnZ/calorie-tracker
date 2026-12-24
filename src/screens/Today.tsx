@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import type { Data } from "../app.tsx";
+import { localDate, streak, targetFor, total, type Meal } from "../core.ts";
+
+const ICONS = { Breakfast: "🌅", Lunch: "☀️", Dinner: "🌙", Snack: "🍪" };
+
+export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; onOpen: (meal: Meal) => void }) {
+  const today = localDate(new Date());
+  const meals = data.meals.filter((m) => m.local_date === today);
+  const all = meals.flatMap((m) => m.items);
+  const logged = new Set(data.meals.map((m) => m.local_date));
+  const target = targetFor(data.targets, today), eaten = total(all, "kcal"), left = target - eaten;
+  const days = streak([...logged], today);
+  const message = left < 0 ? "Over today. One day does not undo your progress." : meals.length ? "Logged and on track. Nice work!" : "Log a meal to keep your streak going 🔥";
+
+  const [ring, setRing] = useState(0);
+  useEffect(() => { const t = setTimeout(() => setRing(Math.min(1, eaten / target)), 50); return () => clearTimeout(t); }, [eaten, target]);
+
+  const monday = new Date();
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const week = ["M", "T", "W", "T", "F", "S", "S"].map((letter, n) => {
+    const d = new Date(monday);
+    d.setDate(d.getDate() + n);
+    return { letter, date: localDate(d) };
+  });
+
+  return <>
+    <div className="row"><h1>Today</h1><b>🔥 {days} day streak</b></div>
+    <div className="hero">
+      <div className="ring">
+        <svg viewBox="0 0 190 190" aria-hidden="true"><circle cx="95" cy="95" r="80" stroke="#ffffff33" /><circle className="value" cx="95" cy="95" r="80" style={{ strokeDashoffset: 503 * (1 - ring) }} /></svg>
+        <div><b>{Math.abs(left)}</b>kcal {left < 0 ? "over" : "left"}<small>{eaten} of {target}</small></div>
+      </div>
+      <p><b>{message}</b></p>
+      <div className="macros">{(["protein", "carbs", "fat"] as const).map((k) => <div key={k}><b>{total(all, k)} g</b>{k}</div>)}</div>
+    </div>
+    <div className="card"><b>This week</b><div className="week">
+      {week.map(({ letter, date }) => <div key={date} aria-label={`${date}${logged.has(date) ? ", logged" : ""}`}><i className={logged.has(date) ? "done" : date === today ? "now" : ""}>{logged.has(date) ? "✓" : ""}</i>{letter}</div>)}
+    </div></div>
+    <button className="btn" onClick={onAdd}>+ Add food</button>
+    <h2>Meals</h2>
+    {!meals.length && <p className="mute">No meals yet today.</p>}
+    {meals.map((m) => <button key={m.id} className="card" onClick={() => onOpen(m)}>
+      <div className="row"><b>{ICONS[m.type]} {m.type}</b><b>{total(m.items, "kcal")} kcal</b></div>
+      <div className="mute">{m.eaten_at} · {m.items.map((i) => i.name).join(", ")}</div>
+    </button>)}
+  </>;
+}
