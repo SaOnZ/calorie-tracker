@@ -17,7 +17,7 @@ export function Today({ data, onAdd, onOpen }: { data: Data; onAdd: () => void; 
   // Weight changes after the plan was made, so check the safety rules again.
   const kg = data.weights.at(-1)?.kg;
   const check = data.profile && kg ? plan(data.profile, kg, data.goal_kg) : null;
-  const unsafe = check && (check.blocked || (data.goal_kg && kg! <= data.goal_kg)) && target < check.tdee;
+  const unsafe = check && (check.blocked || (data.goal_kg && kg! <= data.goal_kg)) && target < check.tdee - 100; // small weigh-in changes are not a deficit
 
   const [ring, setRing] = useState(0);
   useEffect(() => { const t = setTimeout(() => setRing(Math.min(1, eaten / target)), 50); return () => clearTimeout(t); }, [eaten, target]);
