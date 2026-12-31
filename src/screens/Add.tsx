@@ -5,23 +5,32 @@ import { decodeBarcode } from "../barcode.ts";
 import { fromPer100g, total, type AiItem, type Item, type Source } from "../core.ts";
 import { shrinkPhoto } from "../photo.ts";
 
-type Mode = "menu" | "photo" | "text" | "barcode" | "notfound" | "saved" | "manual";
-type Props = { data: Data; onItems: (items: (Item & { barcode?: string })[], meta?: { provider?: string; fallback?: boolean }) => void; onBack: () => void };
+export type AddMode = "menu" | "photo" | "text" | "barcode" | "notfound" | "saved" | "manual";
+type Props = {
+  data: Data;
+  initialMode?: AddMode;
+  onItems: (items: (Item & { barcode?: string })[], meta?: { provider?: string; fallback?: boolean }) => void;
+  onBack: () => void;
+};
 
-export function AddFlow({ data, onItems, onBack }: Props) {
-  const [mode, setMode] = useState<Mode>("menu");
+const NOTE_CHIPS = ["Half rice", "Kurang manis", "No kuah", "Shared ×½", "Air-fried", "No sambal"];
+const TEXT_CHIPS = ["2 roti canai with dhal & teh o kosong", "Steamed chicken rice + extra veg", "Milo ais kurang manis"];
+
+export function AddFlow({ data, initialMode = "menu", onItems, onBack }: Props) {
+  const [mode, setMode] = useState<AddMode>(initialMode);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [words, setWords] = useState(""); // kept so a failed photo or text request loses nothing
   const [photo, setPhoto] = useState("");
   const [code, setCode] = useState("");
   const [isQrOnly, setIsQrOnly] = useState(false);
+  const [savedQuery, setSavedQuery] = useState("");
   const [manualUnit, setManualUnit] = useState<"overall" | "per100g">("overall");
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  const go = (next: Mode) => { setError(""); setMode(next); };
-  const back = () => (mode === "menu" ? onBack() : go("menu"));
+  const go = (next: AddMode) => { setError(""); setMode(next); };
+  const back = () => (mode === "menu" || mode === initialMode ? onBack() : go("menu"));
 
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
@@ -48,9 +57,15 @@ export function AddFlow({ data, onItems, onBack }: Props) {
     const product = saved ?? (gtin ? await lookupBarcode(gtin) : null);
     if (!alive.current) return;
     if (!product) { setCode(key); setIsQrOnly(!gtin); return go("notfound"); }
-    const { name, kcal, protein_g, carbs_g, fat_g, grams } = product;
-    onItems([{ name, kcal, protein_g, carbs_g, fat_g, grams, source: "barcode", barcode: saved?.barcode ?? gtin ?? key }]);
+    const { name, kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg, grams } = product;
+    onItems([{ name, kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg, grams, source: "barcode", barcode: saved?.barcode ?? gtin ?? key }]);
   });
+
+  const addChip = (chip: string) => {
+    const cur = words.trim();
+    if (cur.toLowerCase().includes(chip.toLowerCase())) return;
+    setWords(cur ? `${cur}, ${chip}` : chip);
+  };
 
   if (busy) return <><button className="link" onClick={onBack}>‹ Cancel</button><div className="photo">⏳</div><p className="mute center" role="status">{busy}</p></>;
 
@@ -63,20 +78,32 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   if (mode === "photo")
     return <>{header("Photo")}
+      <div className="steps">
+        <div className={photo ? "done" : "on"}>{photo ? "✓ Photo" : "1. Take photo"}</div>
+        <div className={photo ? "on" : ""}>2. Add note</div>
+        <div>3. Review</div>
+      </div>
       {photo ? <>
         <div className="photo preview"><img src={photo} alt="Meal preview" /></div>
         <label>Note (optional)<input value={words} onChange={(e) => setWords(e.target.value)} placeholder="e.g. half portion, no rice, kurang manis" /></label>
+        <div className="tiny">Quick chips:</div>
+        <div className="chips">
+          {NOTE_CHIPS.map((c) => <button type="button" key={c} className={`chip ${words.toLowerCase().includes(c.toLowerCase()) ? "on" : ""}`} onClick={() => addChip(c)}>+ {c}</button>)}
+        </div>
         <button className="btn" onClick={() => run("Estimating…", () => analyze("photo", { image: photo, text: words }))}>Estimate</button>
         {picker("📷 Retake / choose another", loadPhoto, "btn alt")}
       </> : <>
         <div className="photo">🍛</div>
         {picker("📷 Take or choose photo", loadPhoto)}
+        <p className="tiny center">After picking a photo, you can add notes like “half rice” or “kurang manis” before AI scans it.</p>
       </>}
       {error && <button className="btn alt" onClick={() => go("manual")}>Enter by hand</button>}</>;
 
   if (mode === "text")
     return <>{header("Describe it")}
       <label>What did you eat?<textarea rows={3} value={words} onChange={(e) => setWords(e.target.value)} placeholder="nasi lemak with fried chicken and teh tarik" /></label>
+      <div className="tiny">Quick examples:</div>
+      <div className="chips">{TEXT_CHIPS.map((c) => <button type="button" key={c} className="chip" onClick={() => setWords(c)}>{c}</button>)}</div>
       <button className="btn" disabled={!words.trim()} onClick={() => run("Estimating…", () => analyze("text", { text: words }))}>Estimate</button>
       {error && <button className="btn alt" onClick={() => go("manual")}>Enter by hand</button>}</>;
 
@@ -105,12 +132,17 @@ export function AddFlow({ data, onItems, onBack }: Props) {
   }
 
   if (mode === "saved") {
+    const q = savedQuery.trim().toLowerCase();
+    const filteredFoods = q ? data.foods.filter((f) => f.name.toLowerCase().includes(q)) : data.foods;
     const recent = data.meals.slice(0, 5);
     return <>{header("Saved")}
+      {data.foods.length > 0 && <label style={{ marginTop: 0 }}><input placeholder="Search saved foods…" value={savedQuery} onChange={(e) => setSavedQuery(e.target.value)} /></label>}
       {!data.foods.length && !recent.length && <p className="mute">Nothing yet. Tap “Save as food” on a meal item.</p>}
-      {data.foods.map((f) => <button key={f.id} className="card" onClick={() => onItems([{ name: f.name, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, grams: f.grams, source: "saved", barcode: f.barcode ?? undefined }])}>
+      {filteredFoods.map((f) => <button key={f.id} className="card" onClick={() => onItems([{ name: f.name, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, fibre_g: f.fibre_g ?? 0, sugar_g: f.sugar_g ?? 0, sodium_mg: f.sodium_mg ?? 0, grams: f.grams, source: "saved", barcode: f.barcode ?? undefined }])}>
         <div className="row"><b>{f.name}</b><span>{Math.round(f.kcal)} kcal</span></div>
-        <div className="mute">{f.protein_g}g P · {f.carbs_g}g C · {f.fat_g}g F{f.grams > 0 ? ` · ${f.grams} g` : ""}</div></button>)}
+        <div className="tiny">{f.protein_g}g P · {f.carbs_g}g C · {f.fat_g}g F{(f.fibre_g ?? 0) > 0 ? ` · ${f.fibre_g}g fib` : ""}{f.grams > 0 ? ` · ${f.grams} g` : ""}</div>
+        {f.barcode && <span className="tag" style={{ marginTop: 5 }}>{/^\d+$/.test(f.barcode) ? `Barcode ${f.barcode}` : "Saved QR"}</span>}
+      </button>)}
       {recent.length > 0 && <h2>Repeat a recent meal</h2>}
       {recent.map((m) => <button key={m.id} className="card" onClick={() => onItems(m.items.map((i) => ({ ...i, source: "saved" })))}>
         <div className="row"><b>{m.type} · {m.local_date.slice(5)}</b><span>{total(m.items, "kcal")} kcal</span></div><div className="mute">{m.items.map((i) => i.name).join(", ")}</div></button>)}</>;
@@ -128,8 +160,8 @@ export function AddFlow({ data, onItems, onBack }: Props) {
         const n = (key: string) => Number(form.get(key) || 0);
         const name = String(form.get("name"));
         const entry = manualUnit === "per100g"
-          ? fromPer100g(n("grams"), { kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat") })
-          : { grams: n("grams"), kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat") };
+          ? fromPer100g(n("grams"), { kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat"), fibre_g: n("fibre"), sugar_g: n("sugar"), sodium_mg: n("sodium") })
+          : { grams: n("grams"), kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat"), fibre_g: n("fibre"), sugar_g: n("sugar"), sodium_mg: n("sodium") };
         onItems([{ name, ...entry, source: "manual", barcode: code || undefined }]);
       }}>
         <div className="card">
@@ -143,6 +175,14 @@ export function AddFlow({ data, onItems, onBack }: Props) {
             <label>kcal per 100 g<input name="kcal" type="number" inputMode="decimal" step="any" min="0" max="900" required /></label>
             <div className="row">{["protein", "carbs", "fat"].map((k) => <label key={k}>{k} /100 g<input name={k} type="number" inputMode="decimal" step="any" min="0" max="100" /></label>)}</div>
           </>}
+          <details style={{ marginTop: 6 }}>
+            <summary className="mute">Optional: fibre, sugar &amp; sodium</summary>
+            <div className="row">
+              <label>fibre {manualUnit === "per100g" ? "/100 g" : "(g)"}<input name="fibre" type="number" inputMode="decimal" step="any" min="0" max={manualUnit === "per100g" ? 100 : 300} /></label>
+              <label>sugar {manualUnit === "per100g" ? "/100 g" : "(g)"}<input name="sugar" type="number" inputMode="decimal" step="any" min="0" max={manualUnit === "per100g" ? 100 : 500} /></label>
+              <label>sodium {manualUnit === "per100g" ? "mg/100g" : "(mg)"}<input name="sodium" type="number" inputMode="decimal" step="any" min="0" max={20000} /></label>
+            </div>
+          </details>
         </div>
         <button className="btn">Add to meal</button>
       </form></>;

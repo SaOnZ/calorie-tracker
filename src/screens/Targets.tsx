@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Data } from "../app.tsx";
 import { api } from "../api.ts";
-import { localDate, targetOn } from "../core.ts";
+import { localDate, NUTRIENT_GUIDES, targetOn } from "../core.ts";
 import { ACTIVITY, bmi, bmiLabel, FLOOR, plan, type Profile } from "../nutrition.ts";
 import { realBurn } from "./RealBurn.tsx";
 
@@ -29,9 +29,25 @@ export function Targets({ data, run }: Props) {
   const number = (label: string, value: number | undefined, change: (v: number | undefined) => void, props: React.InputHTMLAttributes<HTMLInputElement>) =>
     <label>{label}<input type="number" inputMode="decimal" step="any" defaultValue={value || ""} onChange={(e) => change(e.target.value ? Number(e.target.value) : undefined)} {...props} /></label>;
 
+  const waterGoal = data.water_goal_ml || NUTRIENT_GUIDES.water_ml;
+
   return <>
-    <h2>Calculator</h2>
-    <form className="card" onSubmit={(e) => {
+    <div className="card plan-card">
+      <div className="row"><b>Active daily plan</b>{current?.kcal ? <span className="tag ok">Active</span> : <span className="tag neutral">Logging only</span>}</div>
+      <div style={{ fontSize: 26, fontWeight: 800, margin: "4px 0" }}>
+        {current?.kcal ? <>{current.kcal} kcal <span className="tiny" style={{ fontWeight: 500 }}>/ day</span></> : "No calorie target set"}
+      </div>
+      {current?.kcal ? <div className="row-wrap" style={{ marginBottom: 6 }}>
+        {current.protein_g != null && <span className="tag pro">Protein {current.protein_g}g</span>}
+        {current.carbs_g != null && <span className="tag neutral">Carbs {current.carbs_g}g</span>}
+        {current.fat_g != null && <span className="tag neutral">Fat {current.fat_g}g</span>}
+      </div> : null}
+      <div className="tiny">Guides: 🥬 {NUTRIENT_GUIDES.fibre_g}g fibre · 🍬 ≤{NUTRIENT_GUIDES.sugar_g}g sugar · 🧂 ≤{NUTRIENT_GUIDES.sodium_mg}mg sodium · 💧 {(waterGoal / 1000).toFixed(1)}L water</div>
+    </div>
+
+    <details className="card" open={!current?.kcal}>
+      <summary>🧮 TDEE, Macro &amp; Hydration Calculator</summary>
+      <form onSubmit={(e) => {
       e.preventDefault();
       if (!result) return;
       void run(async () => {
@@ -76,10 +92,11 @@ export function Targets({ data, run }: Props) {
       <p className="mute">Log new weigh-ins under Progress; this form does not change them.</p>
       <p className="mute">Estimates, not medical advice. Formulas are often off by 10% or more.</p>
       <button className="btn" disabled={!result}>{result?.no_target ? "Save profile" : "Use this plan"}</button>
-    </form>
+      </form>
+    </details>
 
-    <details className="card" key={current ? `${current.from_date}-${current.kcal}` : "none"}>
-      <summary>Set targets by hand</summary>
+    <details className="card" key={current ? `${current.from_date}-${current.kcal}-${waterGoal}` : `none-${waterGoal}`}>
+      <summary>Set targets &amp; water goal by hand</summary>
       <form onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
@@ -88,11 +105,14 @@ export function Targets({ data, run }: Props) {
         const unsafe = data.profile && data.weights.length && plan(data.profile, data.weights.at(-1)!.kg, n("goal")).blocked;
         const reasons = [low && `That is below the ${FLOOR[p.sex]} kcal minimum.`, unsafe].filter(Boolean);
         if (reasons.length && !confirm(`${reasons.join(" ")} Save this target anyway?`)) return;
-        void run(() => api("settings", "PUT", { goal_kg: n("goal"), target_kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat"), from_date: today }), "Targets saved");
+        void run(() => api("settings", "PUT", { goal_kg: n("goal"), water_goal_ml: n("water"), target_kcal: n("kcal"), protein_g: n("protein"), carbs_g: n("carbs"), fat_g: n("fat"), from_date: today }), "Targets saved");
       }}>
         <label>Calories (kcal)<input name="kcal" type="number" inputMode="numeric" min="1" max="10000" required defaultValue={current?.kcal || ""} /></label>
         <div className="row">{(["protein", "carbs", "fat"] as const).map((k) => <label key={k}>{k} (g)<input name={k} type="number" inputMode="numeric" min="0" max="2000" defaultValue={current?.[`${k}_g`] ?? ""} /></label>)}</div>
-        <label>Goal weight (kg)<input name="goal" type="number" inputMode="decimal" step="0.1" min="20" max="400" defaultValue={data.goal_kg ?? ""} /></label>
+        <div className="row">
+          <label>Goal weight (kg)<input name="goal" type="number" inputMode="decimal" step="0.1" min="20" max="400" defaultValue={data.goal_kg ?? ""} /></label>
+          <label>Water goal (ml)<input name="water" type="number" inputMode="numeric" min="500" max="10000" defaultValue={waterGoal} /></label>
+        </div>
         <button className="btn">Save targets</button>
       </form>
     </details>
