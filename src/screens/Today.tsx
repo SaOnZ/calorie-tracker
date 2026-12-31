@@ -20,6 +20,7 @@ export function Today({ data, reload, onAdd, onOpen }: { data: Data; reload: () 
   const serverWater = data.water.find((w) => w.local_date === today)?.ml ?? 0;
   const [waterMl, setWaterMl] = useState(serverWater);
   const [waterError, setWaterError] = useState("");
+  const [waterSaving, setWaterSaving] = useState(false);
   useEffect(() => setWaterMl(serverWater), [serverWater]);
 
   const message = left === null ? "Logging only. No calorie target is set." : left < 0 ? "Over today. One day does not undo your progress." : meals.length ? "Logged and on track. Nice work!" : "Log a meal to keep your streak going 🔥";
@@ -40,7 +41,9 @@ export function Today({ data, reload, onAdd, onOpen }: { data: Data; reload: () 
   useEffect(() => { const t = setTimeout(() => setRing(target ? Math.min(1, eaten / target) : 0), 50); return () => clearTimeout(t); }, [eaten, target]);
 
   async function changeWater(delta: number) {
+    if (waterSaving) return;
     const next = Math.max(0, Math.min(10000, waterMl + delta));
+    setWaterSaving(true);
     setWaterMl(next);
     setWaterError("");
     try {
@@ -49,6 +52,8 @@ export function Today({ data, reload, onAdd, onOpen }: { data: Data; reload: () 
     } catch (e) {
       setWaterMl(serverWater);
       setWaterError((e as Error).message);
+    } finally {
+      setWaterSaving(false);
     }
   }
 
@@ -121,8 +126,8 @@ export function Today({ data, reload, onAdd, onOpen }: { data: Data; reload: () 
             <b style={{ margin: "2px 0 0" }}>{(waterMl / 1000).toFixed(2)} / {(waterGoal / 1000).toFixed(1)} L</b>
           </div>
           <div className="water-ctrl">
-            <button className="minus" aria-label="Remove 250 ml water" onClick={() => changeWater(-250)}>−</button>
-            <button aria-label="Add 250 ml water" onClick={() => changeWater(250)}>+250 ml</button>
+            <button className="minus" disabled={waterSaving} aria-label="Remove 250 ml water" onClick={() => changeWater(-250)}>−</button>
+            <button disabled={waterSaving} aria-label="Add 250 ml water" onClick={() => changeWater(250)}>+250 ml</button>
           </div>
         </div>
       </div>
@@ -133,7 +138,7 @@ export function Today({ data, reload, onAdd, onOpen }: { data: Data; reload: () 
     {SLOTS.map(([slot, icon]) => {
       const slotMeals = meals.filter((m) => m.type === slot);
       if (!slotMeals.length) {
-        return <button key={slot} className="empty-slot" onClick={() => onAdd("photo", slot)}>
+        return <button key={slot} className="empty-slot" onClick={() => onAdd("menu", slot)}>
           <span>{icon} {slot} · Nothing yet</span>
           <span className="add-mini">+ Add</span>
         </button>;
