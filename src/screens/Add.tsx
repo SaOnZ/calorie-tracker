@@ -13,6 +13,7 @@ export function AddFlow({ data, onItems, onBack }: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [words, setWords] = useState(""); // kept so a failed photo or text request loses nothing
+  const [photo, setPhoto] = useState("");
   const [code, setCode] = useState("");
   const [isQrOnly, setIsQrOnly] = useState(false);
   const [manualUnit, setManualUnit] = useState<"overall" | "per100g">("overall");
@@ -54,12 +55,23 @@ export function AddFlow({ data, onItems, onBack }: Props) {
   if (busy) return <><button className="link" onClick={onBack}>‹ Cancel</button><div className="photo">⏳</div><p className="mute center" role="status">{busy}</p></>;
 
   const header = (title: string) => <><button className="link" onClick={back}>‹ Back</button><h1>{title}</h1>{error && <p role="alert" className="error">{error}</p>}</>;
-  const picker = (label: string, work: (file: File) => Promise<void>) => <label className="btn">{label}<input className="hidden" type="file" accept="image/*" onChange={withFile(work)} /></label>;
+  const picker = (label: string, work: (file: File) => Promise<void>, className = "btn") => <label className={className}>{label}<input className="hidden" type="file" accept="image/*" onChange={withFile(work)} /></label>;
+  const loadPhoto = async (file: File) => {
+    const dataUrl = await shrinkPhoto(file);
+    if (alive.current) setPhoto(dataUrl);
+  };
 
   if (mode === "photo")
-    return <>{header("Photo")}<div className="photo">🍛</div>
-      <label>Note (optional)<input value={words} onChange={(e) => setWords(e.target.value)} placeholder="e.g. half portion, no rice" /></label>
-      {picker("📷 Take or choose photo", async (file) => analyze("photo", { image: await shrinkPhoto(file), text: words }))}
+    return <>{header("Photo")}
+      {photo ? <>
+        <div className="photo preview"><img src={photo} alt="Meal preview" /></div>
+        <label>Note (optional)<input value={words} onChange={(e) => setWords(e.target.value)} placeholder="e.g. half portion, no rice, kurang manis" /></label>
+        <button className="btn" onClick={() => run("Estimating…", () => analyze("photo", { image: photo, text: words }))}>Estimate</button>
+        {picker("📷 Retake / choose another", loadPhoto, "btn alt")}
+      </> : <>
+        <div className="photo">🍛</div>
+        {picker("📷 Take or choose photo", loadPhoto)}
+      </>}
       {error && <button className="btn alt" onClick={() => go("manual")}>Enter by hand</button>}</>;
 
   if (mode === "text")
@@ -137,6 +149,6 @@ export function AddFlow({ data, onItems, onBack }: Props) {
 
   return <>{header("Add food")}<div className="grid">
     {([["📷", "Photo", "photo"], ["💬", "Text", "text"], ["▮▯▮", "Barcode / QR", "barcode"], ["⭐", "Saved", "saved"], ["✏️", "Manual", "manual"]] as const).map(([icon, label, next]) =>
-      <button key={next} className="card tile" onClick={() => { setCode(""); setIsQrOnly(false); go(next); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
+      <button key={next} className="card tile" onClick={() => { setCode(""); setIsQrOnly(false); setPhoto(""); go(next); }}><span aria-hidden="true">{icon}</span>{label}</button>)}
   </div></>;
 }
