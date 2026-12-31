@@ -17,8 +17,8 @@ function d1() {
 
 const reply = (content: string, status = 200) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status });
 const geminiReply = (parts: object[], status = 200) => new Response(JSON.stringify({ candidates: [{ content: { parts } }] }), { status });
-const good = JSON.stringify({ items: [{ name: "Rice", grams: 180, kcal: 234, protein_g: 5.4, carbs_g: 50.4, fat_g: 0 }] });
-const meal = { id: "m1", local_date: "2026-12-24", eaten_at: "19:30", type: "Dinner", items: [{ name: "Rice", grams: 180, kcal: 234, protein_g: 5.4, carbs_g: 50.4, fat_g: 0, source: "photo" }] };
+const good = JSON.stringify({ items: [{ name: "Rice", grams: 180, kcal: 234, protein_g: 5.4, carbs_g: 50.4, fat_g: 0, fibre_g: 1, sugar_g: 0, sodium_mg: 10 }] });
+const meal = { id: "m1", local_date: "2026-12-24", eaten_at: "19:30", type: "Dinner", items: [{ name: "Rice", grams: 180, kcal: 234, protein_g: 5.4, carbs_g: 50.4, fat_g: 0, fibre_g: 1, sugar_g: 0, sodium_mg: 10, source: "photo" }] };
 
 let env: any;
 let session: string;
@@ -222,7 +222,16 @@ describe("data", () => {
     expect(foods.find((f) => f.name === "Bad Code").barcode).toBeNull();
     expect(foods.find((f) => f.name === "Too Long").barcode).toBeNull();
   });
-  it("migrates legacy per-100g items and foods to overall totals", async () => {
+  it("logs and retrieves daily water intake and updates water_goal_ml", async () => {
+    expect((await call("/api/water", "POST", { local_date: "2026-12-31", ml: 1500 })).status).toBe(200);
+    expect((await call("/api/water", "POST", { local_date: "2026-12-31", ml: 1750 })).status).toBe(200);
+    expect((await call("/api/water", "POST", { local_date: "2026-99-99", ml: 500 })).status).toBe(400);
+    expect((await call("/api/water", "POST", { local_date: "2026-12-31", ml: -100 })).status).toBe(400);
+    expect(await (await call("/api/water")).json()).toEqual([{ local_date: "2026-12-31", ml: 1750 }]);
+    const s: any = await (await call("/api/settings", "PUT", { water_goal_ml: 3000 })).json();
+    expect(s.water_goal_ml).toBe(3000);
+  });
+  it("migrates legacy per-100g items and foods to overall totals and food health defaults", async () => {
     const legacy = new DatabaseSync(":memory:");
     for (const file of readdirSync("migrations").sort()) {
       if (file < "0005") legacy.exec(readFileSync(`migrations/${file}`, "utf8"));
@@ -233,18 +242,21 @@ describe("data", () => {
       INSERT INTO foods (name, barcode, kcal_100g, protein_100g, carbs_100g, fat_100g, default_grams) VALUES ('Bread', '123', 284, 8, 50, 4, 60);
     `);
     legacy.exec(readFileSync("migrations/0005_overall_totals.sql", "utf8"));
-    const itemRow: any = legacy.prepare("SELECT kcal, protein_g, carbs_g, fat_g FROM items WHERE meal_id = 'old'").get();
-    const foodRow: any = legacy.prepare("SELECT kcal, protein_g, carbs_g, fat_g FROM foods WHERE name = 'Bread'").get();
-    expect(itemRow).toEqual({ kcal: 260, protein_g: 5.4, carbs_g: 56, fat_g: 0.6 });
-    expect(foodRow).toEqual({ kcal: 170.4, protein_g: 4.8, carbs_g: 30, fat_g: 2.4 });
+    legacy.exec(readFileSync("migrations/0006_food_health.sql", "utf8"));
+    const itemRow: any = legacy.prepare("SELECT kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg FROM items WHERE meal_id = 'old'").get();
+    const foodRow: any = legacy.prepare("SELECT kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg FROM foods WHERE name = 'Bread'").get();
+    expect(itemRow).toEqual({ kcal: 260, protein_g: 5.4, carbs_g: 56, fat_g: 0.6, fibre_g: 0, sugar_g: 0, sodium_mg: 0 });
+    expect(foodRow).toEqual({ kcal: 170.4, protein_g: 4.8, carbs_g: 30, fat_g: 2.4, fibre_g: 0, sugar_g: 0, sodium_mg: 0 });
   });
-  it("keeps foods, weights, settings and exports them", async () => {
-    await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal: 170, protein_g: 4.8, carbs_g: 30, fat_g: 2.4, grams: 60 });
+  it("keeps foods, weights, water, settings and exports them", async () => {
+    await call("/api/foods", "POST", { name: "Bread", barcode: "123", kcal: 170, protein_g: 4.8, carbs_g: 30, fat_g: 2.4, fibre_g: 4.5, sugar_g: 2, sodium_mg: 230, grams: 60 });
     await call("/api/weights", "POST", { local_date: "2026-12-24", kg: 78.2 });
+    await call("/api/water", "POST", { local_date: "2026-12-24", ml: 2000 });
     await call("/api/settings", "PUT", { goal_kg: 72, target_kcal: 2000, from_date: "2026-12-24" });
     const out: any = await (await call("/api/export")).json();
-    expect(out.foods[0]).toMatchObject({ barcode: "123", kcal: 170, grams: 60 });
+    expect(out.foods[0]).toMatchObject({ barcode: "123", kcal: 170, grams: 60, fibre_g: 4.5, sugar_g: 2, sodium_mg: 230 });
     expect(out.weights[0].kg).toBe(78.2);
-    expect(out.settings).toEqual({ goal_kg: 72, profile: null, targets: [{ from_date: "2026-12-24", kcal: 2000, protein_g: null, carbs_g: null, fat_g: null }] });
+    expect(out.water[0]).toEqual({ local_date: "2026-12-24", ml: 2000 });
+    expect(out.settings).toEqual({ goal_kg: 72, water_goal_ml: 2500, profile: null, targets: [{ from_date: "2026-12-24", kcal: 2000, protein_g: null, carbs_g: null, fat_g: null }] });
   });
 });
